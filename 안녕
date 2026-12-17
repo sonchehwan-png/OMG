@@ -1,8 +1,40 @@
 --[[
-	DekaTags AttackBot (IY Style Auto Rejoin)
-	- 문자열 실행 가능
-	- Players.LocalPlayer.OnTeleport 감지 → 자동으로 UI 다시 로드
+	DekaTags AttackBot (Rollback + Per-Server Rejoin Queue)
+	- 새 서버 진입 시 & OnTeleport 시 다음 텔레포트 로더를 다시 등록
 ]]
+
+local REMOTE_URL = "https://raw.githubusercontent.com/sonchehwan-png/OMG/refs/heads/main/%EC%95%88%EB%85%95"
+local QUEUED_FLAG = "DekaTags_RejoinLoader_Queued"
+
+local function getQueueFn()
+	return (typeof(queue_on_teleport) == "function" and queue_on_teleport)
+		or (typeof(queueonteleport) == "function" and queueonteleport)
+		or (syn and typeof(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
+		or (fluxus and typeof(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
+end
+
+local function armNextJoinLoader(env)
+	local qfn = getQueueFn()
+	if not qfn then return end
+	if env then
+		env[QUEUED_FLAG] = true
+	end
+
+	local rejoinLoader = string.format([[
+local g = (typeof(getgenv) == "function" and getgenv()) or _G
+g[%q] = false
+local ok, err = pcall(function()
+	local code = game:HttpGet(%q)
+	local fn = assert(loadstring(code))
+	fn()
+end)
+if not ok then
+	warn("[Rejoin UI Reload] 실패:", tostring(err))
+end
+]], QUEUED_FLAG, REMOTE_URL)
+
+	pcall(qfn, rejoinLoader)
+end
 
 local SCRIPT_SOURCE = [=[
 local Players = game:GetService("Players")
@@ -30,6 +62,8 @@ local ENV = (typeof(getgenv) == "function" and getgenv()) or _G
 local SESSION_KEY = "DekaTags_AttackBot_SessionId"
 local SOURCE_KEY = "DekaTags_AttackBot_ScriptSource"
 local KEEP_KEY = "DekaTags_AttackBot_Keep"
+local QUEUED_FLAG = "DekaTags_RejoinLoader_Queued"
+local REMOTE_URL = "https://raw.githubusercontent.com/sonchehwan-png/OMG/refs/heads/main/%EC%95%88%EB%85%95"
 
 local mySessionId = (tonumber(ENV[SESSION_KEY]) or 0) + 1
 ENV[SESSION_KEY] = mySessionId
@@ -37,6 +71,35 @@ ENV[KEEP_KEY] = true
 
 local function isCurrentSession()
 	return ENV[SESSION_KEY] == mySessionId
+end
+
+local function getQueueFn()
+	return (typeof(queue_on_teleport) == "function" and queue_on_teleport)
+		or (typeof(queueonteleport) == "function" and queueonteleport)
+		or (syn and typeof(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
+		or (fluxus and typeof(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
+end
+
+local function registerRejoinReload(force)
+	local qfn = getQueueFn()
+	if not qfn then return end
+	if not force and ENV[QUEUED_FLAG] then return end
+	ENV[QUEUED_FLAG] = true
+
+	local rejoinLoader = string.format([[
+local g = (typeof(getgenv) == "function" and getgenv()) or _G
+g[%q] = false
+local ok, err = pcall(function()
+	local code = game:HttpGet(%q)
+	local fn = assert(loadstring(code))
+	fn()
+end)
+if not ok then
+	warn("[Rejoin UI Reload] 실패:", tostring(err))
+end
+]], QUEUED_FLAG, REMOTE_URL)
+
+	pcall(qfn, rejoinLoader)
 end
 
 -- 기존 UI 제거
@@ -78,7 +141,7 @@ closeBtn.Text = "X"
 closeBtn.Active = true
 closeBtn.ZIndex = 110
 closeBtn.Parent = container
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", closeBtn).CornerRadius = UDim2.new(0, 8)
 
 local toggleBtn = Instance.new("TextButton")
 toggleBtn.Size = UDim2.new(0, 110, 0, 38)
@@ -91,7 +154,7 @@ toggleBtn.Text = "OFF"
 toggleBtn.Active = true
 toggleBtn.ZIndex = 110
 toggleBtn.Parent = container
-Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", toggleBtn).CornerRadius = UDim2.new(0, 8)
 
 local activeToggleBtn = Instance.new("TextButton")
 activeToggleBtn.Name = "ToolActiveToggleBtn"
@@ -105,7 +168,7 @@ activeToggleBtn.Text = "툴 액티브: OFF"
 activeToggleBtn.Active = true
 activeToggleBtn.ZIndex = 110
 activeToggleBtn.Parent = container
-Instance.new("UICorner", activeToggleBtn).CornerRadius = UDim.new(0, 6)
+Instance.new("UICorner", activeToggleBtn).CornerRadius = UDim2.new(0, 6)
 
 local rejoinBtn = Instance.new("TextButton")
 rejoinBtn.Name = "RejoinBtn"
@@ -119,7 +182,7 @@ rejoinBtn.Text = "REJOIN"
 rejoinBtn.Active = true
 rejoinBtn.ZIndex = 110
 rejoinBtn.Parent = container
-Instance.new("UICorner", rejoinBtn).CornerRadius = UDim.new(0, 6)
+Instance.new("UICorner", rejoinBtn).CornerRadius = UDim2.new(0, 6)
 
 local posLabel = Instance.new("TextLabel")
 posLabel.Size = UDim2.new(0, 152, 0, 22)
@@ -132,7 +195,7 @@ posLabel.Font = Enum.Font.SourceSansBold
 posLabel.Text = "좌표: 0.0, 0.0, 0.0"
 posLabel.ZIndex = 105
 posLabel.Parent = container
-Instance.new("UICorner", posLabel).CornerRadius = UDim.new(0, 6)
+Instance.new("UICorner", posLabel).CornerRadius = UDim2.new(0, 6)
 
 local statsFrame = Instance.new("Frame")
 statsFrame.Name = "LevelStatsFrame"
@@ -145,7 +208,7 @@ statsFrame.Active = true
 statsFrame.Draggable = true
 statsFrame.ZIndex = 90
 statsFrame.Parent = screenGui
-Instance.new("UICorner", statsFrame).CornerRadius = UDim.new(0, 8)
+Instance.new("UICorner", statsFrame).CornerRadius = UDim2.new(0, 8)
 
 local statsStroke = Instance.new("UIStroke")
 statsStroke.Color = Color3.fromRGB(65, 72, 92)
@@ -279,55 +342,44 @@ local function isAlive()
 	return not isDestroyed and isCurrentSession()
 end
 
--- ==================== IY 스타일 queue + OnTeleport ====================
-local function getTeleportQueueFn()
-	return (typeof(queue_on_teleport) == "function" and queue_on_teleport)
-		or (typeof(queueonteleport) == "function" and queueonteleport)
-		or (syn and typeof(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
-		or (fluxus and typeof(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
-end
-
-local function queueKeepLoader()
-	local queueFn = getTeleportQueueFn()
-	if not queueFn then return end
-	if not ENV[KEEP_KEY] then return end
-
-	local autoStart = isActive
-	local autoTool = isToolActiveEnabled
-
-	local loader = string.format([[
-local g = (typeof(getgenv) == "function" and getgenv()) or _G
-g.DungeonFarm_AutoStartOnJoin = %s
-g.DungeonFarm_AutoToolOnJoin = %s
-g.DekaTags_AttackBot_Keep = true
-
-local src = g[%q]
-if typeof(src) == "string" and #src > 50 then
-	local fn, err = loadstring(src)
-	if fn then
-		task.spawn(fn)
-	else
-		warn("[DekaTags] loadstring 실패:", tostring(err))
+local function stopFollow()
+	isRecoveringLowHp = false
+	if followConn then
+		followConn:Disconnect()
+		followConn = nil
 	end
-else
-	warn("[DekaTags] 소스가 없습니다. 수동으로 다시 실행해주세요.")
-end
-]], tostring(autoStart), tostring(autoTool), SOURCE_KEY)
-
-	pcall(queueFn, loader)
-end
-
--- ★ IY 원본과 동일한 자동 감지 로직
-local TeleportCheck = false
-Players.LocalPlayer.OnTeleport:Connect(function(State)
-	if ENV[KEEP_KEY] and (not TeleportCheck) then
-		local queueFn = getTeleportQueueFn()
-		if queueFn then
-			TeleportCheck = true
-			queueKeepLoader()
-		end
+	currentTarget = nil
+	activePointCFrame = nil
+	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	if root then
+		root.Anchored = false
 	end
-end)
+end
+
+local function disableAntiAfk()
+	if idledConn then
+		idledConn:Disconnect()
+		idledConn = nil
+	end
+end
+
+local function cleanupThisInstance()
+	isActive = false
+	isDestroyed = true
+	if posConn then
+		posConn:Disconnect()
+		posConn = nil
+	end
+	if statsConn then
+		statsConn:Disconnect()
+		statsConn = nil
+	end
+	disableAntiAfk()
+	stopFollow()
+	if screenGui and screenGui.Parent then
+		screenGui:Destroy()
+	end
+end
 
 local function triggerRejoin()
 	if isRejoining or not isAlive() then return end
@@ -337,8 +389,7 @@ local function triggerRejoin()
 	rejoinBtn.Text = "REJOINING..."
 	rejoinBtn.BackgroundColor3 = Color3.fromRGB(140, 110, 45)
 
-	-- OnTeleport가 자동으로 처리하지만, 확실하게 한 번 더 큐
-	queueKeepLoader()
+	registerRejoinReload(true)
 
 	task.spawn(function()
 		local placeId = game.PlaceId
@@ -523,45 +574,6 @@ local function enableAntiAfk()
 			VirtualUser:ClickButton2(Vector2.new())
 		end)
 	end)
-end
-
-local function disableAntiAfk()
-	if idledConn then
-		idledConn:Disconnect()
-		idledConn = nil
-	end
-end
-
-function stopFollow()
-	isRecoveringLowHp = false
-	if followConn then
-		followConn:Disconnect()
-		followConn = nil
-	end
-	currentTarget = nil
-	activePointCFrame = nil
-	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-	if root then
-		root.Anchored = false
-	end
-end
-
-local function cleanupThisInstance()
-	isActive = false
-	isDestroyed = true
-	if posConn then
-		posConn:Disconnect()
-		posConn = nil
-	end
-	if statsConn then
-		statsConn:Disconnect()
-		statsConn = nil
-	end
-	disableAntiAfk()
-	stopFollow()
-	if screenGui and screenGui.Parent then
-		screenGui:Destroy()
-	end
 end
 
 posConn = RunService.RenderStepped:Connect(function()
@@ -1111,26 +1123,19 @@ task.spawn(function()
 	cleanupThisInstance()
 end)
 
--- 자동 시작 / 툴 설정 (리조인 후)
-if ENV.DungeonFarm_AutoToolOnJoin then
-	isToolActiveEnabled = true
-	syncToolActiveButton()
-	ENV.DungeonFarm_AutoToolOnJoin = nil
-end
-
-if ENV.DungeonFarm_AutoStartOnJoin then
-	task.defer(function()
-		if isAlive() then
-			setFarmingActive(true)
-		end
-	end)
-	ENV.DungeonFarm_AutoStartOnJoin = nil
-end
+-- 새 서버에 들어오자마자 다음 리조인 큐를 확실히 걸어두고, OnTeleport에서도 한 번 더 보장
+ENV[QUEUED_FLAG] = false
+registerRejoinReload(true)
+LocalPlayer.OnTeleport:Connect(function(state)
+	if state ~= Enum.TeleportState.Failed then
+		registerRejoinReload(true)
+	end
+end)
 ]=]
 
--- ==================== 실행부 ====================
 local ENV = (typeof(getgenv) == "function" and getgenv()) or _G
 ENV["DekaTags_AttackBot_ScriptSource"] = SCRIPT_SOURCE
 ENV["DekaTags_AttackBot_Keep"] = true
+armNextJoinLoader(ENV)
 
 loadstring(SCRIPT_SOURCE)()
