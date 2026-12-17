@@ -30,6 +30,8 @@ local ENV = (typeof(getgenv) == "function" and getgenv()) or _G
 local SESSION_KEY = "DekaTags_AttackBot_SessionId"
 local SOURCE_KEY = "DekaTags_AttackBot_ScriptSource"
 local KEEP_KEY = "DekaTags_AttackBot_Keep"
+local SAVED_ACTIVE_KEY = "DekaTags_AttackBot_SavedActive"
+local SAVED_TOOL_KEY = "DekaTags_AttackBot_SavedToolActive"
 
 local mySessionId = (tonumber(ENV[SESSION_KEY]) or 0) + 1
 ENV[SESSION_KEY] = mySessionId
@@ -236,6 +238,13 @@ local LOW_HP_SAFE_CFRAM = CFrame.new(7780.0, -1.0, -403.2)
 local SCAN_INTERVAL = 2.5
 local STATS_UPDATE_INTERVAL = 0.35
 
+-- 특정 리조인 영역 (Z축 무시, X/Y 범위 진입 시 리조인)
+local REJOIN_ZONE_MIN_X = 5255.0
+local REJOIN_ZONE_MAX_X = 5550.0
+local REJOIN_ZONE_MIN_Y = 0.0
+local REJOIN_ZONE_MAX_Y = 35.0
+local REJOIN_ZONE_CHECK_INTERVAL = 0.25
+
 local isActive = false
 local isToolActiveEnabled = false
 local isRejoining = false
@@ -245,6 +254,7 @@ local lastCenterActivateTime = 0
 local lastScanTime = 0
 local lastStatsUpdate = 0
 local lastPosUpdate = 0
+local lastZoneCheck = 0
 local promptRoundRobinIndex = 1
 local targetRoundRobinIndex = 1
 local currentTarget = nil
@@ -265,6 +275,21 @@ local function isAlive()
 	return not isDestroyed and isCurrentSession()
 end
 
+local function saveButtonStates()
+	ENV[SAVED_ACTIVE_KEY] = isActive
+	ENV[SAVED_TOOL_KEY] = isToolActiveEnabled
+	ENV.DungeonFarm_AutoStartOnJoin = isActive
+	ENV.DungeonFarm_AutoToolOnJoin = isToolActiveEnabled
+end
+
+local function isInRejoinZone(pos)
+	if not pos then return false end
+	return pos.X >= REJOIN_ZONE_MIN_X
+		and pos.X <= REJOIN_ZONE_MAX_X
+		and pos.Y >= REJOIN_ZONE_MIN_Y
+		and pos.Y <= REJOIN_ZONE_MAX_Y
+end
+
 -- ==================== IY 스타일 queue + OnTeleport ====================
 local function getTeleportQueueFn()
 	return (typeof(queue_on_teleport) == "function" and queue_on_teleport)
@@ -278,6 +303,7 @@ local function queueKeepLoader()
 	if not queueFn then return end
 	if not ENV[KEEP_KEY] then return end
 
+	saveButtonStates()
 	local autoStart = isActive
 	local autoTool = isToolActiveEnabled
 
@@ -285,6 +311,8 @@ local function queueKeepLoader()
 local g = (typeof(getgenv) == "function" and getgenv()) or _G
 g.DungeonFarm_AutoStartOnJoin = %s
 g.DungeonFarm_AutoToolOnJoin = %s
+g.%q = %s
+g.%q = %s
 g.DekaTags_AttackBot_Keep = true
 
 local src = g[%q]
@@ -298,7 +326,7 @@ if typeof(src) == "string" and #src > 50 then
 else
 	warn("[DekaTags] 소스가 없습니다. 수동으로 다시 실행해주세요.")
 end
-]], tostring(autoStart), tostring(autoTool), SOURCE_KEY)
+]], tostring(autoStart), tostring(autoTool), SAVED_ACTIVE_KEY, tostring(autoStart), SAVED_TOOL_KEY, tostring(autoTool), SOURCE_KEY)
 
 	pcall(queueFn, loader)
 end
@@ -318,6 +346,7 @@ end)
 local function triggerRejoin()
 	if isRejoining or not isAlive() then return end
 	isRejoining = true
+	saveButtonStates()
 	isActive = false
 	stopFollow()
 	rejoinBtn.Text = "REJOINING..."
@@ -563,6 +592,12 @@ posConn = RunService.RenderStepped:Connect(function()
 	if root then
 		local p = root.Position
 		posLabel.Text = string.format("좌표: %.1f, %.1f, %.1f", p.X, p.Y, p.Z)
+		if not isRejoining and (now - lastZoneCheck) >= REJOIN_ZONE_CHECK_INTERVAL then
+			lastZoneCheck = now
+			if isInRejoinZone(p) then
+				triggerRejoin()
+			end
+		end
 	else
 		posLabel.Text = "좌표: 없음"
 	end
@@ -951,6 +986,7 @@ end
 local function setFarmingActive(nextState)
 	if not isAlive() then return end
 	isActive = nextState and true or false
+	saveButtonStates()
 	if isActive then
 		toggleBtn.Text = "ON"
 		toggleBtn.BackgroundColor3 = Color3.fromRGB(50, 180, 90)
@@ -982,6 +1018,7 @@ syncToolActiveButton()
 activeToggleBtn.Activated:Connect(function()
 	if not isAlive() then return end
 	isToolActiveEnabled = not isToolActiveEnabled
+	saveButtonStates()
 	syncToolActiveButton()
 end)
 
@@ -1075,20 +1112,23 @@ task.spawn(function()
 end)
 
 -- 자동 시작 / 툴 설정 (리조인 후)
-if ENV.DungeonFarm_AutoToolOnJoin then
+local shouldAutoTool = (ENV.DungeonFarm_AutoToolOnJoin == true) or (ENV[SAVED_TOOL_KEY] == true)
+if shouldAutoTool then
 	isToolActiveEnabled = true
+	saveButtonStates()
 	syncToolActiveButton()
-	ENV.DungeonFarm_AutoToolOnJoin = nil
 end
+ENV.DungeonFarm_AutoToolOnJoin = nil
 
-if ENV.DungeonFarm_AutoStartOnJoin then
+local shouldAutoStart = (ENV.DungeonFarm_AutoStartOnJoin == true) or (ENV[SAVED_ACTIVE_KEY] == true)
+if shouldAutoStart then
 	task.defer(function()
 		if isAlive() then
 			setFarmingActive(true)
 		end
 	end)
-	ENV.DungeonFarm_AutoStartOnJoin = nil
 end
+ENV.DungeonFarm_AutoStartOnJoin = nil
 ]=]
 
 -- ==================== 실행부 ====================
