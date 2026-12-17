@@ -238,7 +238,7 @@ local LOW_HP_SAFE_CFRAM = CFrame.new(7780.0, -1.0, -403.2)
 local SCAN_INTERVAL = 2.5
 local STATS_UPDATE_INTERVAL = 0.35
 
--- 특정 리조인 영역 (Z축 무시, X/Y 범위 진입 시 리조인)
+-- 특정 리조인 영역 (Z축 무시)
 local REJOIN_ZONE_MIN_X = 5255.0
 local REJOIN_ZONE_MAX_X = 5550.0
 local REJOIN_ZONE_MIN_Y = 0.0
@@ -1122,8 +1122,14 @@ ENV.DungeonFarm_AutoToolOnJoin = nil
 
 local shouldAutoStart = (ENV.DungeonFarm_AutoStartOnJoin == true) or (ENV[SAVED_ACTIVE_KEY] == true)
 if shouldAutoStart then
-	task.defer(function()
-		if isAlive() then
+	task.spawn(function()
+		local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
+		if char then
+			char:WaitForChild("HumanoidRootPart", 10)
+			char:WaitForChild("Humanoid", 10)
+		end
+		task.wait(0.6)
+		if isAlive() and not isActive then
 			setFarmingActive(true)
 		end
 	end)
