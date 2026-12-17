@@ -1,42 +1,3 @@
---[[
-	DekaTags AttackBot (Rollback + Per-Server Rejoin Queue)
-	- 새 서버 진입 시 & OnTeleport 시 다음 텔레포트 로더를 다시 등록
-]]
-
-local REMOTE_URL = "https://raw.githubusercontent.com/sonchehwan-png/OMG/refs/heads/main/%EC%95%88%EB%85%95"
-local QUEUED_FLAG = "DekaTags_RejoinLoader_Queued"
-
-local function getQueueFn()
-	return (typeof(queue_on_teleport) == "function" and queue_on_teleport)
-		or (typeof(queueonteleport) == "function" and queueonteleport)
-		or (syn and typeof(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
-		or (fluxus and typeof(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
-end
-
-local function armNextJoinLoader(env)
-	local qfn = getQueueFn()
-	if not qfn then return end
-	if env then
-		env[QUEUED_FLAG] = true
-	end
-
-	local rejoinLoader = string.format([[
-local g = (typeof(getgenv) == "function" and getgenv()) or _G
-g[%q] = false
-local ok, err = pcall(function()
-	local code = game:HttpGet(%q)
-	local fn = assert(loadstring(code))
-	fn()
-end)
-if not ok then
-	warn("[Rejoin UI Reload] 실패:", tostring(err))
-end
-]], QUEUED_FLAG, REMOTE_URL)
-
-	pcall(qfn, rejoinLoader)
-end
-
-local SCRIPT_SOURCE = [=[
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -60,49 +21,14 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local ENV = (typeof(getgenv) == "function" and getgenv()) or _G
 local SESSION_KEY = "DekaTags_AttackBot_SessionId"
-local SOURCE_KEY = "DekaTags_AttackBot_ScriptSource"
-local KEEP_KEY = "DekaTags_AttackBot_Keep"
-local QUEUED_FLAG = "DekaTags_RejoinLoader_Queued"
-local REMOTE_URL = "https://raw.githubusercontent.com/sonchehwan-png/OMG/refs/heads/main/%EC%95%88%EB%85%95"
 
 local mySessionId = (tonumber(ENV[SESSION_KEY]) or 0) + 1
 ENV[SESSION_KEY] = mySessionId
-ENV[KEEP_KEY] = true
 
 local function isCurrentSession()
 	return ENV[SESSION_KEY] == mySessionId
 end
 
-local function getQueueFn()
-	return (typeof(queue_on_teleport) == "function" and queue_on_teleport)
-		or (typeof(queueonteleport) == "function" and queueonteleport)
-		or (syn and typeof(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
-		or (fluxus and typeof(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
-end
-
-local function registerRejoinReload(force)
-	local qfn = getQueueFn()
-	if not qfn then return end
-	if not force and ENV[QUEUED_FLAG] then return end
-	ENV[QUEUED_FLAG] = true
-
-	local rejoinLoader = string.format([[
-local g = (typeof(getgenv) == "function" and getgenv()) or _G
-g[%q] = false
-local ok, err = pcall(function()
-	local code = game:HttpGet(%q)
-	local fn = assert(loadstring(code))
-	fn()
-end)
-if not ok then
-	warn("[Rejoin UI Reload] 실패:", tostring(err))
-end
-]], QUEUED_FLAG, REMOTE_URL)
-
-	pcall(qfn, rejoinLoader)
-end
-
--- 기존 UI 제거
 for _, gui in ipairs(PlayerGui:GetChildren()) do
 	if gui.Name == "AttackToggleGui" then
 		gui:Destroy()
@@ -388,8 +314,6 @@ local function triggerRejoin()
 	stopFollow()
 	rejoinBtn.Text = "REJOINING..."
 	rejoinBtn.BackgroundColor3 = Color3.fromRGB(140, 110, 45)
-
-	registerRejoinReload(true)
 
 	task.spawn(function()
 		local placeId = game.PlaceId
@@ -1122,20 +1046,3 @@ task.spawn(function()
 	end
 	cleanupThisInstance()
 end)
-
--- 새 서버에 들어오자마자 다음 리조인 큐를 확실히 걸어두고, OnTeleport에서도 한 번 더 보장
-ENV[QUEUED_FLAG] = false
-registerRejoinReload(true)
-LocalPlayer.OnTeleport:Connect(function(state)
-	if state ~= Enum.TeleportState.Failed then
-		registerRejoinReload(true)
-	end
-end)
-]=]
-
-local ENV = (typeof(getgenv) == "function" and getgenv()) or _G
-ENV["DekaTags_AttackBot_ScriptSource"] = SCRIPT_SOURCE
-ENV["DekaTags_AttackBot_Keep"] = true
-armNextJoinLoader(ENV)
-
-loadstring(SCRIPT_SOURCE)()
