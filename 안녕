@@ -208,7 +208,7 @@ elapsedLabel.TextColor3 = Color3.fromRGB(165, 172, 185)
 elapsedLabel.TextSize = 11
 elapsedLabel.Font = Enum.Font.SourceSans
 elapsedLabel.TextXAlignment = Enum.TextXAlignment.Left
-elapsedLabel.Text = "경과 시간: 00:00"
+elapsedLabel.Text = "경과 시간: 0일 0시간 0초"
 elapsedLabel.ZIndex = 95
 elapsedLabel.Parent = statsFrame
 
@@ -440,9 +440,10 @@ end
 
 local function formatElapsed(sec)
 	local total = math.max(0, math.floor(sec))
-	local mins = math.floor(total / 60)
-	local rem = total % 60
-	return string.format("%02d:%02d", mins, rem)
+	local days = math.floor(total / 86400)
+	local hours = math.floor((total % 86400) / 3600)
+	local rem = total % 3600
+	return string.format("%d일 %d시간 %d초", days, hours, rem)
 end
 
 local function updateStatsDisplay()
