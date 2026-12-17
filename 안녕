@@ -236,13 +236,6 @@ local LOW_HP_SAFE_CFRAM = CFrame.new(7780.0, -1.0, -403.2)
 local SCAN_INTERVAL = 2.5
 local STATS_UPDATE_INTERVAL = 0.35
 
--- 특정 리조인 영역 (Z축 무시)
-local REJOIN_ZONE_MIN_X = 5255.0
-local REJOIN_ZONE_MAX_X = 5550.0
-local REJOIN_ZONE_MIN_Y = 0.0
-local REJOIN_ZONE_MAX_Y = 35.0
-local REJOIN_ZONE_CHECK_INTERVAL = 0.25
-
 local isActive = true
 local isToolActiveEnabled = true
 local isRejoining = false
@@ -252,7 +245,6 @@ local lastCenterActivateTime = 0
 local lastScanTime = 0
 local lastStatsUpdate = 0
 local lastPosUpdate = 0
-local lastZoneCheck = 0
 local promptRoundRobinIndex = 1
 local targetRoundRobinIndex = 1
 local currentTarget = nil
@@ -271,14 +263,6 @@ local latestLevel = nil
 
 local function isAlive()
 	return not isDestroyed and isCurrentSession()
-end
-
-local function isInRejoinZone(pos)
-	if not pos then return false end
-	return pos.X >= REJOIN_ZONE_MIN_X
-		and pos.X <= REJOIN_ZONE_MAX_X
-		and pos.Y >= REJOIN_ZONE_MIN_Y
-		and pos.Y <= REJOIN_ZONE_MAX_Y
 end
 
 -- ==================== IY 스타일 queue + OnTeleport ====================
@@ -575,12 +559,6 @@ posConn = RunService.RenderStepped:Connect(function()
 	if root then
 		local p = root.Position
 		posLabel.Text = string.format("좌표: %.1f, %.1f, %.1f", p.X, p.Y, p.Z)
-		if not isRejoining and (now - lastZoneCheck) >= REJOIN_ZONE_CHECK_INTERVAL then
-			lastZoneCheck = now
-			if isInRejoinZone(p) then
-				triggerRejoin()
-			end
-		end
 	else
 		posLabel.Text = "좌표: 없음"
 	end
