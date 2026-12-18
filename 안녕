@@ -1,419 +1,366 @@
---[[
-	DekaTags AttackBot (Auto-Start on Load + IY Style Auto Rejoin)
-	- 로딩 즉시 자동 활성화 (파밍 + 툴 액티브)
-	- Players.LocalPlayer.OnTeleport 감지 → 자동으로 UI 및 자동 파밍 다시 로드
-]]
-
-local SCRIPT_SOURCE = [=[
 local Players = game:GetService("Players")
 local Workspace = game:GetService("Workspace")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
-local VirtualUser = game:GetService("VirtualUser")
-local VirtualInputManager = game:GetService("VirtualInputManager")
 local StarterGui = game:GetService("StarterGui")
 local TeleportService = game:GetService("TeleportService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local VirtualUser = pcall(function() return game:GetService("VirtualUser") end) and game:GetService("VirtualUser") or nil
 
-if not game:IsLoaded() then
-	game.Loaded:Wait()
+if typeof(_G.__DungeonBotCleanup) == "function" then
+	pcall(_G.__DungeonBotCleanup)
 end
 
 local LocalPlayer = Players.LocalPlayer
-while not LocalPlayer do
-	Players:GetPropertyChangedSignal("LocalPlayer"):Wait()
-	LocalPlayer = Players.LocalPlayer
-end
-
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local ENV = (typeof(getgenv) == "function" and getgenv()) or _G
-local SESSION_KEY = "DekaTags_AttackBot_SessionId"
-local SOURCE_KEY = "DekaTags_AttackBot_ScriptSource"
-local KEEP_KEY = "DekaTags_AttackBot_Keep"
-
-local mySessionId = (tonumber(ENV[SESSION_KEY]) or 0) + 1
-ENV[SESSION_KEY] = mySessionId
-ENV[KEEP_KEY] = true
-
-local function isCurrentSession()
-	return ENV[SESSION_KEY] == mySessionId
-end
-
--- 기존 UI 제거
-for _, gui in ipairs(PlayerGui:GetChildren()) do
-	if gui.Name == "AttackToggleGui" then
-		gui:Destroy()
-	end
-end
-
-task.wait()
-
--- ==================== UI ====================
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "AttackToggleGui"
-screenGui.ResetOnSpawn = false
-screenGui.IgnoreGuiInset = true
-screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-screenGui.DisplayOrder = 2147483647
-screenGui.Parent = PlayerGui
-
-local container = Instance.new("Frame")
-container.Name = "MainContainer"
-container.Size = UDim2.new(0, 152, 0, 118)
-container.Position = UDim2.new(1, -172, 0.5, -59)
-container.BackgroundTransparency = 1
-container.Active = true
-container.Draggable = true
-container.ZIndex = 100
-container.Parent = screenGui
-
-local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.new(0, 36, 0, 38)
-closeBtn.Position = UDim2.new(0, 0, 0, 0)
-closeBtn.BackgroundColor3 = Color3.fromRGB(180, 50, 50)
-closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-closeBtn.TextSize = 15
-closeBtn.Font = Enum.Font.SourceSansBold
-closeBtn.Text = "X"
-closeBtn.Active = true
-closeBtn.ZIndex = 110
-closeBtn.Parent = container
-Instance.new("UICorner", closeBtn).CornerRadius = UDim.new(0, 8)
-
-local toggleBtn = Instance.new("TextButton")
-toggleBtn.Size = UDim2.new(0, 110, 0, 38)
-toggleBtn.Position = UDim2.new(0, 42, 0, 0)
-toggleBtn.BackgroundColor3 = Color3.fromRGB(50, 180, 90)
-toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-toggleBtn.TextSize = 15
-toggleBtn.Font = Enum.Font.SourceSansBold
-toggleBtn.Text = "ON"
-toggleBtn.Active = true
-toggleBtn.ZIndex = 110
-toggleBtn.Parent = container
-Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 8)
-
-local activeToggleBtn = Instance.new("TextButton")
-activeToggleBtn.Name = "ToolActiveToggleBtn"
-activeToggleBtn.Size = UDim2.new(0, 152, 0, 22)
-activeToggleBtn.Position = UDim2.new(0, 0, 0, 42)
-activeToggleBtn.BackgroundColor3 = Color3.fromRGB(45, 135, 95)
-activeToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-activeToggleBtn.TextSize = 12
-activeToggleBtn.Font = Enum.Font.SourceSansBold
-activeToggleBtn.Text = "툴 액티브: ON"
-activeToggleBtn.Active = true
-activeToggleBtn.ZIndex = 110
-activeToggleBtn.Parent = container
-Instance.new("UICorner", activeToggleBtn).CornerRadius = UDim.new(0, 6)
-
-local rejoinBtn = Instance.new("TextButton")
-rejoinBtn.Name = "RejoinBtn"
-rejoinBtn.Size = UDim2.new(0, 152, 0, 22)
-rejoinBtn.Position = UDim2.new(0, 0, 0, 68)
-rejoinBtn.BackgroundColor3 = Color3.fromRGB(55, 80, 130)
-rejoinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-rejoinBtn.TextSize = 12
-rejoinBtn.Font = Enum.Font.SourceSansBold
-rejoinBtn.Text = "REJOIN"
-rejoinBtn.Active = true
-rejoinBtn.ZIndex = 110
-rejoinBtn.Parent = container
-Instance.new("UICorner", rejoinBtn).CornerRadius = UDim.new(0, 6)
-
-local posLabel = Instance.new("TextLabel")
-posLabel.Size = UDim2.new(0, 152, 0, 22)
-posLabel.Position = UDim2.new(0, 0, 0, 94)
-posLabel.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
-posLabel.BackgroundTransparency = 0.15
-posLabel.TextColor3 = Color3.fromRGB(220, 245, 255)
-posLabel.TextSize = 12
-posLabel.Font = Enum.Font.SourceSansBold
-posLabel.Text = "좌표: 0.0, 0.0, 0.0"
-posLabel.ZIndex = 105
-posLabel.Parent = container
-Instance.new("UICorner", posLabel).CornerRadius = UDim.new(0, 6)
-
-local statsFrame = Instance.new("Frame")
-statsFrame.Name = "LevelStatsFrame"
-statsFrame.Size = UDim2.new(0, 220, 0, 108)
-statsFrame.Position = UDim2.new(1, -240, 0.5, 56)
-statsFrame.BackgroundColor3 = Color3.fromRGB(18, 19, 25)
-statsFrame.BackgroundTransparency = 0.1
-statsFrame.BorderSizePixel = 0
-statsFrame.Active = true
-statsFrame.Draggable = true
-statsFrame.ZIndex = 90
-statsFrame.Parent = screenGui
-Instance.new("UICorner", statsFrame).CornerRadius = UDim.new(0, 8)
-
-local statsStroke = Instance.new("UIStroke")
-statsStroke.Color = Color3.fromRGB(65, 72, 92)
-statsStroke.Thickness = 1
-statsStroke.Parent = statsFrame
-
-local statsTitle = Instance.new("TextLabel")
-statsTitle.Size = UDim2.new(1, -16, 0, 22)
-statsTitle.Position = UDim2.new(0, 8, 0, 4)
-statsTitle.BackgroundTransparency = 1
-statsTitle.TextColor3 = Color3.fromRGB(130, 220, 255)
-statsTitle.TextSize = 13
-statsTitle.Font = Enum.Font.SourceSansBold
-statsTitle.TextXAlignment = Enum.TextXAlignment.Left
-statsTitle.Text = "레벨 정보창 (측정 중)"
-statsTitle.ZIndex = 95
-statsTitle.Parent = statsFrame
-
-local currentLvLabel = Instance.new("TextLabel")
-currentLvLabel.Size = UDim2.new(1, -16, 0, 18)
-currentLvLabel.Position = UDim2.new(0, 8, 0, 28)
-currentLvLabel.BackgroundTransparency = 1
-currentLvLabel.TextColor3 = Color3.fromRGB(240, 244, 248)
-currentLvLabel.TextSize = 12
-currentLvLabel.Font = Enum.Font.SourceSansBold
-currentLvLabel.TextXAlignment = Enum.TextXAlignment.Left
-currentLvLabel.Text = "현재 레벨: -  (획득: +0)"
-currentLvLabel.ZIndex = 95
-currentLvLabel.Parent = statsFrame
-
-local perMinLabel = Instance.new("TextLabel")
-perMinLabel.Size = UDim2.new(1, -16, 0, 18)
-perMinLabel.Position = UDim2.new(0, 8, 0, 50)
-perMinLabel.BackgroundTransparency = 1
-perMinLabel.TextColor3 = Color3.fromRGB(150, 255, 185)
-perMinLabel.TextSize = 12
-perMinLabel.Font = Enum.Font.SourceSansBold
-perMinLabel.TextXAlignment = Enum.TextXAlignment.Left
-perMinLabel.Text = "1분당 획득: 0.00 Lv/분"
-perMinLabel.ZIndex = 95
-perMinLabel.Parent = statsFrame
-
-local perDayLabel = Instance.new("TextLabel")
-perDayLabel.Size = UDim2.new(1, -16, 0, 18)
-perDayLabel.Position = UDim2.new(0, 8, 0, 72)
-perDayLabel.BackgroundTransparency = 1
-perDayLabel.TextColor3 = Color3.fromRGB(255, 220, 130)
-perDayLabel.TextSize = 12
-perDayLabel.Font = Enum.Font.SourceSansBold
-perDayLabel.TextXAlignment = Enum.TextXAlignment.Left
-perDayLabel.Text = "하루(24h) 예상: 0.0 Lv/일"
-perDayLabel.ZIndex = 95
-perDayLabel.Parent = statsFrame
-
-local elapsedLabel = Instance.new("TextLabel")
-elapsedLabel.Size = UDim2.new(1, -16, 0, 14)
-elapsedLabel.Position = UDim2.new(0, 8, 0, 91)
-elapsedLabel.BackgroundTransparency = 1
-elapsedLabel.TextColor3 = Color3.fromRGB(165, 172, 185)
-elapsedLabel.TextSize = 11
-elapsedLabel.Font = Enum.Font.SourceSans
-elapsedLabel.TextXAlignment = Enum.TextXAlignment.Left
-elapsedLabel.Text = "경과 시간: 0일 0시간 0초"
-elapsedLabel.ZIndex = 95
-elapsedLabel.Parent = statsFrame
-
--- ==================== 변수 ====================
-local LocalAttackHandler = nil
-task.spawn(function()
-	local ok, mod = pcall(function()
-		local m = ReplicatedStorage:WaitForChild("Modules", 10)
-		local h = m and m:WaitForChild("LocalAttackHandler", 10)
-		return h and require(h)
-	end)
-	if ok and mod and isCurrentSession() then
-		LocalAttackHandler = mod
-	end
-end)
-
-local ATTACK_DELAY = 0.315
+local TARGET_Y = -10
+local KILL_AURA_RANGE = 50.0
+local TARGET_HOLD_TIME = 1.4
+local ATTACK_DELAY = 0.31
+local SCAN_INTERVAL = 6.0
+local PICKUP_MAX_WAIT = 0.35
 local CENTER_CLICK_INTERVAL = 1.0
-local STAND_OFFSET = CFrame.new(0, 0, 3)
-local PROMPT_OFFSET = CFrame.new(0, 0, 2.5)
-local PICKUP_MAX_WAIT_TIME = 0.45
-local SAFE_LOW_HP_THRESHOLD = 0.30
-local RECOVER_TARGET_HP = 0.50
-local LOW_HP_SAFE_CFRAM = CFrame.new(7780.0, -1.0, -403.2)
-local SCAN_INTERVAL = 2.5
-local STATS_UPDATE_INTERVAL = 0.35
+local PROMPT_OFFSET = CFrame.new(0, 0, 2.2)
+local PROMPT_RETRY_COOLDOWN = 2.0
+local MAX_PROMPT_TRAVEL_TIME = 1.2
+local SPEC_SPEED = 65
+local SPEC_SENSITIVITY = 0.0035
+local AFK_NUDGE_INTERVAL = 300
+
+local LOW_HP_THRESHOLD = 0.30
+local RECOVER_HP_THRESHOLD = 0.50
+local SAFE_RETURN_POS = Vector3.new(7780.0, TARGET_Y, -403.2)
+
+local LEVEL_NAMES = { "level", "lvl", "lv", "레벨" }
+
+local sessionId = (tonumber(_G.__DungeonBotSessionId) or 0) + 1
+_G.__DungeonBotSessionId = sessionId
 
 local isActive = true
+local isKillAuraEnabled = true
 local isToolActiveEnabled = true
+local isAntiAfkEnabled = true
+local isSpectating = false
+local specCamCFrame = nil
+local specYaw = 0
+local specPitch = 0
+local savedCameraType = nil
+local savedCameraSubject = nil
+
 local isRejoining = false
-local isDestroyed = false
-local isRecoveringLowHp = false
-local lastCenterActivateTime = 0
-local lastScanTime = 0
-local lastStatsUpdate = 0
-local lastPosUpdate = 0
-local promptRoundRobinIndex = 1
-local targetRoundRobinIndex = 1
+local isLowHpRetreating = false
+local isSessionStopped = false
 local currentTarget = nil
 local activePointCFrame = nil
-local followConn = nil
-local posConn = nil
-local statsConn = nil
-local idledConn = nil
-
-local cachedPrompts = {}
+local targetHoldStart = 0
+local nextNpcIndex = 1
+local lastScanTime = 0
+local lastActivateTime = 0
+local lastAttackLogTime = 0
+local lastAfkNudgeTime = os.clock()
 local cachedPickupFolders = {}
-local sessionStartClock = nil
-local accumulatedActiveSeconds = 0
+local promptsSet = {}
+local promptQueue = {}
+local promptQueuedSet = {}
+local promptLastTried = {}
+local connections = {}
+
+local startClock = os.clock()
 local startLevel = nil
-local latestLevel = nil
+local currentLevel = nil
+local gainedLevels = 0
+local trackedLevelObj = nil
+local levelConn = nil
+local afkConn = nil
 
-local function isAlive()
-	return not isDestroyed and isCurrentSession()
+local function isCurrentSession()
+	return (not isSessionStopped) and (_G.__DungeonBotSessionId == sessionId)
 end
 
--- ==================== IY 스타일 queue + OnTeleport ====================
-local function getTeleportQueueFn()
-	return (typeof(queue_on_teleport) == "function" and queue_on_teleport)
-		or (typeof(queueonteleport) == "function" and queueonteleport)
-		or (syn and typeof(syn.queue_on_teleport) == "function" and syn.queue_on_teleport)
-		or (fluxus and typeof(fluxus.queue_on_teleport) == "function" and fluxus.queue_on_teleport)
-end
-
-local function queueKeepLoader()
-	local queueFn = getTeleportQueueFn()
-	if not queueFn then return end
-	if not ENV[KEEP_KEY] then return end
-
-	local loader = string.format([[
-local g = (typeof(getgenv) == "function" and getgenv()) or _G
-g.DekaTags_AttackBot_Keep = true
-
-local src = g[%q]
-if typeof(src) == "string" and #src > 50 then
-	local fn, err = loadstring(src)
-	if fn then
-		task.spawn(fn)
-	else
-		warn("[DekaTags] loadstring 실패:", tostring(err))
+for _, v in ipairs(PlayerGui:GetChildren()) do
+	if v.Name == "AttackToggleGui" then
+		v:Destroy()
 	end
-else
-	warn("[DekaTags] 소스가 없습니다. 수동으로 다시 실행해주세요.")
-end
-]], SOURCE_KEY)
-
-	pcall(queueFn, loader)
 end
 
--- ★ IY 원본과 동일한 자동 감지 로직
-local TeleportCheck = false
-Players.LocalPlayer.OnTeleport:Connect(function(State)
-	if ENV[KEEP_KEY] and (not TeleportCheck) then
-		local queueFn = getTeleportQueueFn()
-		if queueFn then
-			TeleportCheck = true
-			queueKeepLoader()
+local gui = Instance.new("ScreenGui")
+gui.Name = "AttackToggleGui"
+gui.ResetOnSpawn = false
+gui.Parent = PlayerGui
+
+local frame = Instance.new("Frame")
+frame.Size = UDim2.new(0, 196, 0, 357)
+frame.Position = UDim2.new(1, -216, 0.5, -178)
+frame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
+frame.Active = true
+frame.Draggable = true
+frame.Parent = gui
+
+local titleLbl = Instance.new("TextLabel")
+titleLbl.Size = UDim2.new(0, 156, 0, 22)
+titleLbl.Position = UDim2.new(0, 6, 0, 4)
+titleLbl.BackgroundTransparency = 1
+titleLbl.TextXAlignment = Enum.TextXAlignment.Left
+titleLbl.TextColor3 = Color3.fromRGB(180, 195, 220)
+titleLbl.Font = Enum.Font.SourceSansBold
+titleLbl.TextSize = 13
+titleLbl.Text = "DUNGEON BOT"
+titleLbl.Parent = frame
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 22, 0, 22)
+closeBtn.Position = UDim2.new(1, -26, 0, 4)
+closeBtn.BackgroundColor3 = Color3.fromRGB(170, 45, 55)
+closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+closeBtn.Font = Enum.Font.SourceSansBold
+closeBtn.TextSize = 14
+closeBtn.Text = "X"
+closeBtn.Parent = frame
+
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(0, 186, 0, 28)
+toggleBtn.Position = UDim2.new(0, 5, 0, 30)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(50, 180, 90)
+toggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+toggleBtn.Font = Enum.Font.SourceSansBold
+toggleBtn.TextSize = 14
+toggleBtn.Text = "BOT: ON"
+toggleBtn.Parent = frame
+
+local auraBtn = Instance.new("TextButton")
+auraBtn.Size = UDim2.new(0, 186, 0, 28)
+auraBtn.Position = UDim2.new(0, 5, 0, 61)
+auraBtn.BackgroundColor3 = Color3.fromRGB(190, 65, 65)
+auraBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+auraBtn.Font = Enum.Font.SourceSansBold
+auraBtn.TextSize = 14
+auraBtn.Text = "킬아우라: ON"
+auraBtn.Parent = frame
+
+local toolBtn = Instance.new("TextButton")
+toolBtn.Size = UDim2.new(0, 186, 0, 28)
+toolBtn.Position = UDim2.new(0, 5, 0, 92)
+toolBtn.BackgroundColor3 = Color3.fromRGB(45, 135, 95)
+toolBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+toolBtn.Font = Enum.Font.SourceSansBold
+toolBtn.TextSize = 14
+toolBtn.Text = "툴 액티브: ON"
+toolBtn.Parent = frame
+
+local afkBtn = Instance.new("TextButton")
+afkBtn.Size = UDim2.new(0, 186, 0, 28)
+afkBtn.Position = UDim2.new(0, 5, 0, 123)
+afkBtn.BackgroundColor3 = Color3.fromRGB(60, 145, 175)
+afkBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+afkBtn.Font = Enum.Font.SourceSansBold
+afkBtn.TextSize = 14
+afkBtn.Text = "AFK: ON"
+afkBtn.Parent = frame
+
+local specBtn = Instance.new("TextButton")
+specBtn.Size = UDim2.new(0, 186, 0, 28)
+specBtn.Position = UDim2.new(0, 5, 0, 154)
+specBtn.BackgroundColor3 = Color3.fromRGB(75, 85, 110)
+specBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+specBtn.Font = Enum.Font.SourceSansBold
+specBtn.TextSize = 13
+specBtn.Text = "관전 FREE: OFF"
+specBtn.Parent = frame
+
+local rejoinBtn = Instance.new("TextButton")
+rejoinBtn.Size = UDim2.new(0, 186, 0, 28)
+rejoinBtn.Position = UDim2.new(0, 5, 0, 185)
+rejoinBtn.BackgroundColor3 = Color3.fromRGB(55, 80, 130)
+rejoinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+rejoinBtn.Font = Enum.Font.SourceSansBold
+rejoinBtn.TextSize = 14
+rejoinBtn.Text = "REJOIN"
+rejoinBtn.Parent = frame
+
+local posLbl = Instance.new("TextLabel")
+posLbl.Size = UDim2.new(0, 186, 0, 20)
+posLbl.Position = UDim2.new(0, 5, 0, 216)
+posLbl.BackgroundTransparency = 1
+posLbl.TextXAlignment = Enum.TextXAlignment.Left
+posLbl.TextColor3 = Color3.fromRGB(220, 245, 255)
+posLbl.Font = Enum.Font.SourceSansBold
+posLbl.TextSize = 12
+posLbl.Text = "좌표: -"
+posLbl.Parent = frame
+
+local statsLbl = Instance.new("TextLabel")
+statsLbl.Size = UDim2.new(0, 186, 0, 114)
+statsLbl.Position = UDim2.new(0, 5, 0, 238)
+statsLbl.BackgroundColor3 = Color3.fromRGB(14, 16, 21)
+statsLbl.BorderSizePixel = 0
+statsLbl.TextXAlignment = Enum.TextXAlignment.Left
+statsLbl.TextYAlignment = Enum.TextYAlignment.Top
+statsLbl.TextColor3 = Color3.fromRGB(210, 235, 255)
+statsLbl.Font = Enum.Font.Code
+statsLbl.TextSize = 11
+statsLbl.Text = "경과: 0일0시간0분0초\n레벨: 대기중\n획득: 0\n분당: 0.00\n일당: 0.00"
+statsLbl.Parent = frame
+
+local function triggerAntiAfkNudge()
+	if not isAntiAfkEnabled or not isCurrentSession() then return end
+	local cam = Workspace.CurrentCamera
+	local cf = cam and cam.CFrame or CFrame.new()
+	if VirtualUser then
+		pcall(function()
+			VirtualUser:CaptureController()
+			VirtualUser:ClickButton2(Vector2.zero, cf)
+		end)
+	end
+	pcall(function()
+		VirtualInputManager:SendMouseMoveEvent(0, 0, game)
+	end)
+	lastAfkNudgeTime = os.clock()
+end
+
+afkConn = LocalPlayer.Idled:Connect(function()
+	triggerAntiAfkNudge()
+end)
+
+local attackHandler = nil
+local fireAttackFn = nil
+pcall(function()
+	local mods = ReplicatedStorage:FindFirstChild("Modules")
+	local handler = mods and mods:FindFirstChild("LocalAttackHandler")
+	if handler then
+		attackHandler = require(handler)
+		if type(attackHandler) == "table" and type(attackHandler.FireAttack) == "function" then
+			fireAttackFn = attackHandler.FireAttack
 		end
 	end
 end)
 
-local function triggerRejoin()
-	if isRejoining or not isAlive() then return end
-	isRejoining = true
-	isActive = false
-	stopFollow()
-	rejoinBtn.Text = "REJOINING..."
-	rejoinBtn.BackgroundColor3 = Color3.fromRGB(140, 110, 45)
-
-	-- OnTeleport가 자동으로 처리하지만, 확실하게 한 번 더 큐
-	queueKeepLoader()
-
-	task.spawn(function()
-		local placeId = game.PlaceId
-		local jobId = game.JobId
-
-		if placeId and placeId > 0 then
-			local ok, err = pcall(function()
-				if #Players:GetPlayers() <= 1 then
-					pcall(function()
-						LocalPlayer:Kick("\nRejoining...")
-					end)
-					task.wait(0.3)
-					TeleportService:Teleport(placeId, LocalPlayer)
-				else
-					TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer)
-				end
-			end)
-
-			if not ok then
-				warn("[Rejoin] Teleport failed:", tostring(err))
-				pcall(function()
-					TeleportService:Teleport(placeId, LocalPlayer)
-				end)
-			end
-		end
-
-		task.wait(5)
-		if isAlive() then
-			isRejoining = false
-			rejoinBtn.Text = "REJOIN"
-			rejoinBtn.BackgroundColor3 = Color3.fromRGB(55, 80, 130)
-		end
+local function restoreCamera()
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+	pcall(function()
+		cam.CameraType = savedCameraType or Enum.CameraType.Custom
+		local char = LocalPlayer.Character
+		local hum = char and char:FindFirstChildOfClass("Humanoid")
+		cam.CameraSubject = (savedCameraSubject and savedCameraSubject.Parent) and savedCameraSubject or hum
 	end)
+	savedCameraType = nil
+	savedCameraSubject = nil
+	specCamCFrame = nil
 end
 
--- ==================== 레벨 / 스탯 ====================
-local function parseLevelNumber(raw)
-	if typeof(raw) == "number" then
-		if raw == raw and raw >= 0 and math.abs(raw) < math.huge then
-			return raw
+local function setSpectateState(enabled)
+	local cam = Workspace.CurrentCamera
+	if enabled then
+		if not isSpectating and cam then
+			savedCameraType = cam.CameraType
+			savedCameraSubject = cam.CameraSubject
+			specCamCFrame = cam.CFrame
+			local _, y, x = specCamCFrame:ToEulerAnglesYXZ()
+			specYaw = y
+			specPitch = x
 		end
-		return nil
+		isSpectating = true
+		specBtn.Text = "관전 FREE: ON"
+		specBtn.BackgroundColor3 = Color3.fromRGB(145, 95, 215)
+	else
+		isSpectating = false
+		specBtn.Text = "관전 FREE: OFF"
+		specBtn.BackgroundColor3 = Color3.fromRGB(75, 85, 110)
+		restoreCamera()
 	end
-	if typeof(raw) ~= "string" then return nil end
-	local cleaned = string.gsub(raw, ",", "")
-	local lvMatch = string.match(cleaned, "[Ll][Vv]%s*%.?:?%s*([0-9]+%.?[0-9]*)")
-		or string.match(string.lower(cleaned), "level%s*%.?:?%s*([0-9]+%.?[0-9]*)")
-		or string.match(cleaned, "레벨%s*:?%s*([0-9]+%.?[0-9]*)")
-	if lvMatch then
-		return tonumber(lvMatch)
+end
+
+local function isLevelNameMatch(name)
+	local lower = string.lower(tostring(name))
+	for _, key in ipairs(LEVEL_NAMES) do
+		if lower == key or string.find(lower, key, 1, true) then
+			return true
+		end
 	end
-	local numMatch = string.match(cleaned, "^%s*([0-9]+%.?[0-9]*)%s*$")
-	if numMatch then
-		return tonumber(numMatch)
+	return false
+end
+
+local function parseNumeric(val)
+	if typeof(val) == "number" then
+		return val
+	end
+	if typeof(val) == "string" then
+		local cleaned = string.gsub(val, "[^%d%.%-]", "")
+		return tonumber(cleaned)
 	end
 	return nil
 end
 
-local function readCurrentPlayerLevel()
+local function findLevelValueObject()
 	local leaderstats = LocalPlayer:FindFirstChild("leaderstats")
 	if leaderstats then
-		for _, stat in ipairs(leaderstats:GetChildren()) do
-			local lname = string.lower(stat.Name)
-			if string.find(lname, "level", 1, true) or lname == "lv" or string.find(stat.Name, "레벨", 1, true) then
-				local val = stat:IsA("ValueBase") and stat.Value or stat:GetAttribute("Value")
-				local parsed = parseLevelNumber(val)
-				if parsed then return parsed end
+		for _, child in ipairs(leaderstats:GetChildren()) do
+			if (child:IsA("IntValue") or child:IsA("NumberValue") or child:IsA("StringValue")) and isLevelNameMatch(child.Name) then
+				return child
 			end
 		end
 	end
 
 	for _, child in ipairs(LocalPlayer:GetChildren()) do
-		if child:IsA("ValueBase") then
-			local lname = string.lower(child.Name)
-			if string.find(lname, "level", 1, true) or lname == "lv" or string.find(child.Name, "레벨", 1, true) then
-				local parsed = parseLevelNumber(child.Value)
-				if parsed then return parsed end
+		if child ~= leaderstats and (child:IsA("IntValue") or child:IsA("NumberValue")) and isLevelNameMatch(child.Name) then
+			return child
+		end
+	end
+
+	return nil
+end
+
+local function readCurrentLevel()
+	local obj = findLevelValueObject()
+	if obj then
+		if obj ~= trackedLevelObj then
+			trackedLevelObj = obj
+			if levelConn then
+				pcall(function()
+					levelConn:Disconnect()
+				end)
+				levelConn = nil
+			end
+			levelConn = obj.Changed:Connect(function()
+				if not isCurrentSession() then return end
+				local v = parseNumeric(obj.Value)
+				if v then
+					if startLevel == nil then
+						startLevel = v
+					end
+					if currentLevel and v < currentLevel then
+						startLevel = v
+						gainedLevels = 0
+					end
+					currentLevel = v
+					gainedLevels = math.max(0, currentLevel - startLevel)
+				end
+			end)
+		end
+		local v = parseNumeric(obj.Value)
+		if v then
+			return v
+		end
+	end
+
+	for attrName, attrVal in pairs(LocalPlayer:GetAttributes()) do
+		if isLevelNameMatch(attrName) then
+			local v = parseNumeric(attrVal)
+			if v then
+				return v
 			end
 		end
 	end
 
-	for _, gui in ipairs(PlayerGui:GetChildren()) do
-		if gui ~= screenGui and gui:IsA("ScreenGui") and gui.Enabled then
-			for _, desc in ipairs(gui:GetDescendants()) do
-				if desc:IsA("TextLabel") and desc.Visible then
-					local fullContext = string.lower(desc.Name .. " " .. (desc.Parent and desc.Parent.Name or "") .. " " .. desc.Text)
-					if string.find(fullContext, "lv", 1, true)
-						or string.find(fullContext, "level", 1, true)
-						or string.find(fullContext, "레벨", 1, true) then
-						local parsed = parseLevelNumber(desc.Text)
-						if parsed then
-							return parsed
-						end
-					end
+	local char = LocalPlayer.Character
+	if char then
+		for attrName, attrVal in pairs(char:GetAttributes()) do
+			if isLevelNameMatch(attrName) then
+				local v = parseNumeric(attrVal)
+				if v then
+					return v
 				end
 			end
 		end
@@ -426,159 +373,153 @@ local function formatElapsed(sec)
 	local total = math.max(0, math.floor(sec))
 	local days = math.floor(total / 86400)
 	local hours = math.floor((total % 86400) / 3600)
-	local rem = total % 3600
-	return string.format("%d일 %d시간 %d초", days, hours, rem)
+	local minutes = math.floor((total % 3600) / 60)
+	local seconds = total % 60
+	return string.format("%d일%d시간%d분%d초", days, hours, minutes, seconds)
 end
 
-local function updateStatsDisplay()
-	if not isAlive() then return end
-	local detectedLv = readCurrentPlayerLevel()
-	if detectedLv then
-		latestLevel = detectedLv
-	end
-
-	local activeElapsed = accumulatedActiveSeconds
-	if isActive and sessionStartClock then
-		activeElapsed += math.max(0, os.clock() - sessionStartClock)
-	end
-
-	if startLevel ~= nil and latestLevel ~= nil then
-		local gained = latestLevel - startLevel
-		local sign = gained >= 0 and "+" or ""
-		currentLvLabel.Text = string.format("현재 레벨: %g  (획득: %s%g)", latestLevel, sign, gained)
-
-		if activeElapsed > 0.25 then
-			local perMin = (gained / activeElapsed) * 60
-			local perDay = perMin * 60 * 24
-			perMinLabel.Text = string.format("1분당 획득: %.2f Lv/분", perMin)
-			perDayLabel.Text = string.format("하루(24h) 예상: %.1f Lv/일", perDay)
-		else
-			perMinLabel.Text = "1분당 획득: 0.00 Lv/분"
-			perDayLabel.Text = "하루(24h) 예상: 0.0 Lv/일"
+local function updateLevelStats()
+	local lv = readCurrentLevel()
+	if lv then
+		if startLevel == nil then
+			startLevel = lv
 		end
-	elseif latestLevel ~= nil then
-		currentLvLabel.Text = string.format("현재 레벨: %g  (ON 시 기준 측정)", latestLevel)
-		perMinLabel.Text = "1분당 획득: 0.00 Lv/분"
-		perDayLabel.Text = "하루(24h) 예상: 0.0 Lv/일"
-	else
-		currentLvLabel.Text = "현재 레벨: 감지 대기 중 (획득: +0)"
-		perMinLabel.Text = "1분당 획득: 0.00 Lv/분"
-		perDayLabel.Text = "하루(24h) 예상: 0.0 Lv/일"
-	end
-
-	statsTitle.Text = isActive and "레벨 정보창 (측정 중)" or "레벨 정보창 (일시정지)"
-	elapsedLabel.Text = string.format("경과 시간: %s  (시작: %s)", formatElapsed(activeElapsed), startLevel and tostring(startLevel) or "-")
-end
-
--- ==================== 월드 스캔 / 픽업 ====================
-local function isPickupFolderName(name)
-	local lower = string.lower(tostring(name))
-	return lower == "dungeonpickups"
-		or lower == "dugeonpickups"
-		or (string.find(lower, "pickup", 1, true) ~= nil and (string.find(lower, "dungeon", 1, true) ~= nil or string.find(lower, "dugeon", 1, true) ~= nil))
-end
-
-local function refreshWorldCaches(force)
-	local now = os.clock()
-	if not force and (now - lastScanTime) < SCAN_INTERVAL then return end
-	lastScanTime = now
-
-	local prompts = {}
-	local folders = {}
-	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if desc:IsA("ProximityPrompt") and desc.Enabled then
-			table.insert(prompts, desc)
-		elseif (desc:IsA("Folder") or desc:IsA("Model") or desc:IsA("Configuration")) and isPickupFolderName(desc.Name) then
-			table.insert(folders, desc)
+		if currentLevel and lv < currentLevel then
+			startLevel = lv
+			gainedLevels = 0
 		end
+		currentLevel = lv
+		gainedLevels = math.max(0, currentLevel - startLevel)
 	end
-	cachedPrompts = prompts
-	cachedPickupFolders = folders
+
+	local elapsed = math.max(0.001, os.clock() - startClock)
+	local gained = gainedLevels
+	local perMinute = (gained / elapsed) * 60
+	local perDay = (gained / elapsed) * 86400
+
+	local lvText = currentLevel and string.format("%g (시작 %g)", currentLevel, startLevel or currentLevel) or "감지실패"
+	statsLbl.Text = string.format(
+		"경과: %s\n레벨: %s\n획득: +%g\n분당: %.2f\n일당: %.2f",
+		formatElapsed(os.clock() - startClock),
+		lvText,
+		gained,
+		perMinute,
+		perDay
+	)
 end
 
-local function enableAntiAfk()
-	if idledConn then return end
-	idledConn = LocalPlayer.Idled:Connect(function()
-		if not isActive or not isAlive() then return end
-		pcall(function()
-			VirtualUser:CaptureController()
-			VirtualUser:ClickButton2(Vector2.new())
-		end)
-	end)
+local function forceY(cf)
+	local p = cf.Position
+	return CFrame.new(p.X, TARGET_Y, p.Z)
 end
 
-local function disableAntiAfk()
-	if idledConn then
-		idledConn:Disconnect()
-		idledConn = nil
-	end
-end
-
-function stopFollow()
-	isRecoveringLowHp = false
-	if followConn then
-		followConn:Disconnect()
-		followConn = nil
-	end
+local function cleanupSession(destroyGui)
+	if isSessionStopped then return end
+	isSessionStopped = true
+	isActive = false
+	isKillAuraEnabled = false
+	isToolActiveEnabled = false
+	isAntiAfkEnabled = false
+	isLowHpRetreating = false
 	currentTarget = nil
 	activePointCFrame = nil
-	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-	if root then
-		root.Anchored = false
+
+	if isSpectating then
+		isSpectating = false
+		restoreCamera()
+	end
+
+	if afkConn then
+		pcall(function()
+			afkConn:Disconnect()
+		end)
+		afkConn = nil
+	end
+
+	if levelConn then
+		pcall(function()
+			levelConn:Disconnect()
+		end)
+		levelConn = nil
+	end
+
+	for _, conn in ipairs(connections) do
+		pcall(function()
+			conn:Disconnect()
+		end)
+	end
+	connections = {}
+	table.clear(promptsSet)
+	table.clear(promptQueue)
+	table.clear(promptQueuedSet)
+	table.clear(promptLastTried)
+
+	if destroyGui and gui and gui.Parent then
+		pcall(function()
+			gui:Destroy()
+		end)
 	end
 end
 
-local function cleanupThisInstance()
+_G.__DungeonBotCleanup = function()
+	cleanupSession(true)
+end
+
+local function updateLowHpState(hum)
+	if not hum or hum.MaxHealth <= 0 or hum.Health <= 0 then
+		isLowHpRetreating = false
+		return
+	end
+	local ratio = hum.Health / hum.MaxHealth
+	if not isLowHpRetreating and ratio <= LOW_HP_THRESHOLD then
+		isLowHpRetreating = true
+		currentTarget = nil
+		activePointCFrame = nil
+		targetHoldStart = 0
+	elseif isLowHpRetreating and ratio > RECOVER_HP_THRESHOLD then
+		isLowHpRetreating = false
+	end
+end
+
+local function triggerRejoin()
+	if isRejoining or (not isCurrentSession()) then return end
+	isRejoining = true
 	isActive = false
-	isDestroyed = true
-	if posConn then
-		posConn:Disconnect()
-		posConn = nil
-	end
-	if statsConn then
-		statsConn:Disconnect()
-		statsConn = nil
-	end
-	disableAntiAfk()
-	stopFollow()
-	if screenGui and screenGui.Parent then
-		screenGui:Destroy()
-	end
+	isLowHpRetreating = false
+	currentTarget = nil
+	activePointCFrame = nil
+	rejoinBtn.Text = "REJOINING..."
+	rejoinBtn.BackgroundColor3 = Color3.fromRGB(140, 110, 45)
+
+	task.spawn(function()
+		local placeId = game.PlaceId
+		local jobId = game.JobId
+		if placeId and placeId > 0 then
+			pcall(function()
+				if #Players:GetPlayers() <= 1 then
+					pcall(function()
+						LocalPlayer:Kick("\nRejoining...")
+					end)
+					task.wait(0.3)
+					TeleportService:Teleport(placeId, LocalPlayer)
+				else
+					TeleportService:TeleportToPlaceInstance(placeId, jobId, LocalPlayer)
+				end
+			end)
+		end
+		task.wait(5)
+		if isCurrentSession() then
+			isRejoining = false
+			rejoinBtn.Text = "REJOIN"
+			rejoinBtn.BackgroundColor3 = Color3.fromRGB(55, 80, 130)
+		end
+	end)
 end
-
-posConn = RunService.RenderStepped:Connect(function()
-	if not isAlive() then
-		cleanupThisInstance()
-		return
-	end
-	local now = os.clock()
-	if (now - lastPosUpdate) < 0.08 then return end
-	lastPosUpdate = now
-
-	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-	if root then
-		local p = root.Position
-		posLabel.Text = string.format("좌표: %.1f, %.1f, %.1f", p.X, p.Y, p.Z)
-	else
-		posLabel.Text = "좌표: 없음"
-	end
-end)
-
-statsConn = RunService.Heartbeat:Connect(function()
-	if not isAlive() then
-		cleanupThisInstance()
-		return
-	end
-	local now = os.clock()
-	if (now - lastStatsUpdate) < STATS_UPDATE_INTERVAL then return end
-	lastStatsUpdate = now
-	updateStatsDisplay()
-end)
 
 local function getPartCFrame(obj)
 	if not obj or not obj.Parent then return nil end
 	if obj:IsA("Model") then
-		local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
+		local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
 		return part and part.CFrame or obj:GetPivot()
 	elseif obj:IsA("BasePart") then
 		return obj.CFrame
@@ -588,62 +529,89 @@ local function getPartCFrame(obj)
 	return nil
 end
 
-local function getPromptTargetCFrame(prompt)
-	local parent = prompt and prompt.Parent
-	if not parent then return nil end
-	local baseCf = getPartCFrame(parent)
-	if not baseCf then return nil end
-	return baseCf * PROMPT_OFFSET
-end
-
-local function triggerSinglePrompt(prompt)
-	if not prompt or not prompt.Parent or not prompt.Enabled then return false end
-	local okFired = false
-	if typeof(fireproximityprompt) == "function" then
-		local ok = pcall(function()
-			fireproximityprompt(prompt)
-		end)
-		if ok then okFired = true end
-	end
-	if not okFired then
-		local keyCode = (prompt.KeyCode and prompt.KeyCode ~= Enum.KeyCode.Unknown) and prompt.KeyCode or Enum.KeyCode.E
-		pcall(function()
-			VirtualInputManager:SendKeyEvent(true, keyCode, false, game)
-			task.wait(0.02)
-			VirtualInputManager:SendKeyEvent(false, keyCode, false, game)
-		end)
-	end
-	return true
-end
-
-local function getMyHpRatio()
-	local hum = LocalPlayer.Character and LocalPlayer.Character:FindFirstChildOfClass("Humanoid")
-	if not hum or hum.MaxHealth <= 0 then return 1 end
-	return hum.Health / hum.MaxHealth
-end
-
-local function isPotionLikeName(name)
+local function isPickupFolder(name)
 	local lower = string.lower(tostring(name))
-	return string.find(lower, "potion", 1, true) ~= nil
-		or string.find(lower, "heal", 1, true) ~= nil
-		or string.find(lower, "med", 1, true) ~= nil
-		or string.find(lower, "health", 1, true) ~= nil
-end
-
-local function isPotionObject(obj)
-	if not obj then return false end
-	if isPotionLikeName(obj.Name) then
+	if lower == "dungeonpickups" or lower == "dugeonpickups" then
 		return true
 	end
-	for _, desc in ipairs(obj:GetDescendants()) do
-		if isPotionLikeName(desc.Name) then
+	return (string.find(lower, "pickup", 1, true) ~= nil)
+		and ((string.find(lower, "dungeon", 1, true) ~= nil) or (string.find(lower, "dugeon", 1, true) ~= nil))
+end
+
+local function refreshPickupFolders(force)
+	local now = os.clock()
+	if (not force) and (now - lastScanTime) < SCAN_INTERVAL then
+		return
+	end
+	lastScanTime = now
+
+	local folders = {}
+	for _, d in ipairs(Workspace:GetChildren()) do
+		if isPickupFolder(d.Name) then
+			table.insert(folders, d)
+		end
+	end
+	cachedPickupFolders = folders
+end
+
+local function enqueuePrompt(prompt)
+	if not isCurrentSession() or (not prompt) or (not prompt:IsA("ProximityPrompt")) then return end
+	if promptQueuedSet[prompt] then return end
+	promptQueuedSet[prompt] = true
+	table.insert(promptQueue, prompt)
+end
+
+local function registerPrompt(prompt)
+	if not prompt or (not prompt:IsA("ProximityPrompt")) then return end
+	promptsSet[prompt] = true
+	if prompt.Enabled then
+		enqueuePrompt(prompt)
+	end
+end
+
+local function unregisterPrompt(prompt)
+	promptsSet[prompt] = nil
+	promptQueuedSet[prompt] = nil
+	promptLastTried[prompt] = nil
+end
+
+local function initPromptWatcher()
+	for _, desc in ipairs(Workspace:GetDescendants()) do
+		if desc:IsA("ProximityPrompt") then
+			registerPrompt(desc)
+		end
+	end
+
+	table.insert(connections, Workspace.DescendantAdded:Connect(function(desc)
+		if not isCurrentSession() then return end
+		if desc:IsA("ProximityPrompt") then
+			registerPrompt(desc)
+		end
+	end))
+
+	table.insert(connections, Workspace.DescendantRemoving:Connect(function(desc)
+		if desc:IsA("ProximityPrompt") then
+			unregisterPrompt(desc)
+		end
+	end))
+end
+
+local function isPotionObj(obj)
+	if not obj then return false end
+	local lower = string.lower(tostring(obj.Name))
+	if string.find(lower, "potion", 1, true) or string.find(lower, "heal", 1, true) or string.find(lower, "health", 1, true) then
+		return true
+	end
+	for _, child in ipairs(obj:GetChildren()) do
+		local cn = string.lower(tostring(child.Name))
+		if string.find(cn, "potion", 1, true) or string.find(cn, "heal", 1, true) or string.find(cn, "health", 1, true) then
 			return true
 		end
 	end
 	return false
 end
 
-local function resolvePickupCandidate(obj)
+local function resolvePickup(obj)
 	if not obj or not obj.Parent then return nil end
 	if obj:IsA("Model") or obj:IsA("BasePart") or obj:IsA("Attachment") then
 		return obj
@@ -651,34 +619,54 @@ local function resolvePickupCandidate(obj)
 	if obj:IsA("ProximityPrompt") or obj:IsA("TouchTransmitter") or obj:IsA("ClickDetector") then
 		return obj.Parent
 	end
-	return obj:FindFirstChildWhichIsA("BasePart", true) or obj:FindFirstChildWhichIsA("Model", true)
+	return obj:FindFirstChildWhichIsA("BasePart") or obj:FindFirstChildWhichIsA("Model")
 end
 
-local function interactWithPickupObject(obj)
-	if not obj or not obj.Parent then return end
-	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-	for _, desc in ipairs(obj:GetDescendants()) do
-		if desc:IsA("BasePart") and root and typeof(firetouchinterest) == "function" then
-			pcall(function()
-				firetouchinterest(root, desc, 0)
-				firetouchinterest(root, desc, 1)
-			end)
-		elseif desc:IsA("ProximityPrompt") and desc.Enabled then
-			triggerSinglePrompt(desc)
-		end
+local function pressKeyE(prompt)
+	local fired = false
+	if typeof(fireproximityprompt) == "function" then
+		fired = pcall(function()
+			fireproximityprompt(prompt)
+		end)
+	end
+	if not fired then
+		pcall(function()
+			VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.E, false, game)
+			task.wait(0.03)
+			VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.E, false, game)
+		end)
 	end
 end
 
-local function getNextPickupFromFolders(potionOnly)
-	refreshWorldCaches(false)
-	if #cachedPickupFolders == 0 then return nil end
+local function touchPickup(obj)
+	if not obj or not obj.Parent then return end
+	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+	for _, child in ipairs(obj:GetChildren()) do
+		if child:IsA("BasePart") and root and typeof(firetouchinterest) == "function" then
+			pcall(function()
+				firetouchinterest(root, child, 0)
+				firetouchinterest(root, child, 1)
+			end)
+		elseif child:IsA("ProximityPrompt") and child.Enabled then
+			pressKeyE(child)
+		end
+	end
+	if obj:IsA("BasePart") and root and typeof(firetouchinterest) == "function" then
+		pcall(function()
+			firetouchinterest(root, obj, 0)
+			firetouchinterest(root, obj, 1)
+		end)
+	end
+end
 
+local function findPickup(potionOnly)
+	refreshPickupFolders(false)
 	for _, folder in ipairs(cachedPickupFolders) do
 		if folder and folder.Parent then
 			for _, child in ipairs(folder:GetChildren()) do
-				local matchesPotion = isPotionObject(child)
-				if (potionOnly and matchesPotion) or ((not potionOnly) and not matchesPotion) then
-					local target = resolvePickupCandidate(child)
+				local pot = isPotionObj(child)
+				if (potionOnly and pot) or ((not potionOnly) and (not pot)) then
+					local target = resolvePickup(child)
 					local cf = getPartCFrame(target)
 					if target and target.Parent and cf then
 						return target, cf
@@ -687,100 +675,127 @@ local function getNextPickupFromFolders(potionOnly)
 			end
 		end
 	end
-
-	return nil
+	return nil, nil
 end
 
-local function getAnyDungeonPickup()
-	local potionTarget, potionCf = getNextPickupFromFolders(true)
-	if potionTarget and potionCf then
-		return potionTarget, potionCf
-	end
-	return getNextPickupFromFolders(false)
+local function getNextPickup()
+	local t, cf = findPickup(true)
+	if t and cf then return t, cf end
+	return findPickup(false)
 end
 
-local function collectPickupUntilGone(pickupModel, initialCf)
-	if not pickupModel or not pickupModel.Parent then return end
-	activePointCFrame = initialCf
+local function collectPickup(pickupObj, initialCf)
+	if not pickupObj or not pickupObj.Parent then return end
+	activePointCFrame = forceY(initialCf)
 	local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
-	if root and initialCf then
-		root.CFrame = initialCf
+	if root then
+		root.CFrame = activePointCFrame
 	end
-	interactWithPickupObject(pickupModel)
+	touchPickup(pickupObj)
 
-	local elapsed = 0
-	while isActive and isAlive() and pickupModel.Parent and elapsed < PICKUP_MAX_WAIT_TIME do
-		if getMyHpRatio() <= SAFE_LOW_HP_THRESHOLD then break end
-		local latestCf = getPartCFrame(pickupModel)
-		if latestCf then
-			activePointCFrame = latestCf
+	local waited = 0
+	while isCurrentSession() and isActive and (not isLowHpRetreating) and pickupObj.Parent and waited < PICKUP_MAX_WAIT do
+		local latest = getPartCFrame(pickupObj)
+		if latest then
+			activePointCFrame = forceY(latest)
 			if root then
-				root.CFrame = latestCf
+				root.CFrame = activePointCFrame
 			end
 		end
-		interactWithPickupObject(pickupModel)
+		touchPickup(pickupObj)
 		task.wait(0.08)
-		elapsed += 0.08
+		waited = waited + 0.08
 	end
 	activePointCFrame = nil
-	refreshWorldCaches(true)
 end
 
-local function visitAndTriggerAllPromptsRoundRobin()
-	refreshWorldCaches(false)
-	if #cachedPrompts == 0 then
-		activePointCFrame = nil
-		return false
-	end
-
-	local validPrompts = {}
-	for _, p in ipairs(cachedPrompts) do
-		if p and p.Parent and p.Enabled and getPromptTargetCFrame(p) ~= nil then
-			table.insert(validPrompts, p)
+local function refillPromptQueueIfEmpty()
+	if #promptQueue > 0 then return end
+	local now = os.clock()
+	for prompt in pairs(promptsSet) do
+		if not prompt or (not prompt.Parent) then
+			unregisterPrompt(prompt)
+		elseif prompt.Enabled and ((now - (promptLastTried[prompt] or 0)) >= PROMPT_RETRY_COOLDOWN) then
+			enqueuePrompt(prompt)
 		end
 	end
-	cachedPrompts = validPrompts
+end
 
-	if #cachedPrompts == 0 then
-		activePointCFrame = nil
-		return false
-	end
-
-	if promptRoundRobinIndex > #cachedPrompts then
-		promptRoundRobinIndex = 1
-	end
-
-	local startIdx = promptRoundRobinIndex
-	local didAny = false
-
-	for offset = 0, #cachedPrompts - 1 do
-		if not isActive or not isAlive() then break end
-		if getMyHpRatio() <= SAFE_LOW_HP_THRESHOLD then break end
-		if getAnyDungeonPickup() ~= nil then break end
-
-		local idx = ((startIdx - 1 + offset) % #cachedPrompts) + 1
-		local prompt = cachedPrompts[idx]
-		local targetCf = getPromptTargetCFrame(prompt)
-
-		if prompt and prompt.Parent and prompt.Enabled and targetCf then
-			activePointCFrame = targetCf
-			local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+local function getTargets()
+	local npcFolder = Workspace:FindFirstChild("NPC")
+	local list = {}
+	if not npcFolder then return list end
+	for _, npc in ipairs(npcFolder:GetChildren()) do
+		local hum = npc:FindFirstChildOfClass("Humanoid")
+		if hum and hum.Health > 0 then
+			local root = npc:FindFirstChild("HumanoidRootPart") or npc:FindFirstChildWhichIsA("BasePart")
 			if root then
-				root.CFrame = targetCf
+				table.insert(list, { model = npc, hum = hum, root = root })
 			end
-			triggerSinglePrompt(prompt)
-			didAny = true
-			task.wait(0.06)
+		end
+	end
+	return list
+end
+
+local function hasNearbyTarget(root, targets)
+	if not root or not targets then return false end
+	for _, t in ipairs(targets) do
+		if (t.root.Position - root.Position).Magnitude <= KILL_AURA_RANGE then
+			return true
+		end
+	end
+	return false
+end
+
+local function visitAndPressNextPrompt()
+	refillPromptQueueIfEmpty()
+	local now = os.clock()
+
+	while #promptQueue > 0 do
+		local prompt = table.remove(promptQueue, 1)
+		promptQueuedSet[prompt] = nil
+
+		if prompt and prompt.Parent and prompt.Enabled and ((now - (promptLastTried[prompt] or 0)) >= PROMPT_RETRY_COOLDOWN) then
+			local baseCf = getPartCFrame(prompt.Parent)
+			if baseCf then
+				promptLastTried[prompt] = now
+				currentTarget = nil
+				targetHoldStart = 0
+				activePointCFrame = forceY(baseCf * PROMPT_OFFSET)
+
+				local root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+				if root then
+					root.CFrame = activePointCFrame
+				end
+
+				local startClockTravel = os.clock()
+				while isCurrentSession() and isActive and (not isLowHpRetreating) and prompt.Parent and prompt.Enabled and (os.clock() - startClockTravel) < MAX_PROMPT_TRAVEL_TIME do
+					root = LocalPlayer.Character and LocalPlayer.Character:FindFirstChild("HumanoidRootPart")
+					if isKillAuraEnabled and root and hasNearbyTarget(root, getTargets()) then
+						break
+					end
+					local latestCf = getPartCFrame(prompt.Parent)
+					if latestCf then
+						activePointCFrame = forceY(latestCf * PROMPT_OFFSET)
+						if root then
+							root.CFrame = activePointCFrame
+						end
+					end
+					pressKeyE(prompt)
+					task.wait(0.12)
+				end
+
+				activePointCFrame = nil
+				return true
+			end
 		end
 	end
 
 	activePointCFrame = nil
-	promptRoundRobinIndex = (startIdx % #cachedPrompts) + 1
-	return didAny
+	return false
 end
 
--- ==================== 툴 / 공격 ====================
-local function getSlotOneTool(char)
+local function getSlotOneTool()
 	local backpack = LocalPlayer:FindFirstChild("Backpack")
 	if not backpack then return nil end
 	local tools = {}
@@ -795,299 +810,239 @@ local function getSlotOneTool(char)
 	return tools[1]
 end
 
-local function isSlotOneEnabled(char, hum)
-	if not char or not hum then return false end
-	local equippedTool = char:FindFirstChildOfClass("Tool")
-	if not equippedTool then
-		return false
-	end
-	local slotOneTool = getSlotOneTool(char)
-	if slotOneTool then
-		return equippedTool == slotOneTool
-	end
-	return true
-end
-
-local function ensureSlotOneAndCenterActivate(char, hum)
+local function runToolActive(char, hum)
 	if not isToolActiveEnabled then return end
 	if not char or not hum or hum.Health <= 0 then return end
 
-	pcall(function()
-		StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true)
-	end)
-
-	if not isSlotOneEnabled(char, hum) then
-		local slotOneTool = getSlotOneTool(char)
-		if slotOneTool then
-			pcall(function()
-				hum:EquipTool(slotOneTool)
-			end)
-		end
-		if not isSlotOneEnabled(char, hum) then
-			pcall(function()
-				VirtualInputManager:SendKeyEvent(true, Enum.KeyCode.One, false, game)
-				task.wait(0.03)
-				VirtualInputManager:SendKeyEvent(false, Enum.KeyCode.One, false, game)
-			end)
-		end
+	local equipped = char:FindFirstChildOfClass("Tool")
+	local slotOne = getSlotOneTool()
+	if not equipped and slotOne then
+		pcall(function()
+			StarterGui:SetCoreGuiEnabled(Enum.CoreGuiType.Backpack, true)
+			hum:EquipTool(slotOne)
+		end)
+		equipped = char:FindFirstChildOfClass("Tool")
 	end
 
 	local now = os.clock()
-	if now - lastCenterActivateTime >= CENTER_CLICK_INTERVAL then
-		lastCenterActivateTime = now
-		local equippedTool = char:FindFirstChildOfClass("Tool")
-		if equippedTool then
-			pcall(function()
-				equippedTool:Activate()
-			end)
-		end
+	if equipped and (now - lastActivateTime) >= CENTER_CLICK_INTERVAL then
+		lastActivateTime = now
+		pcall(function()
+			equipped:Activate()
+		end)
 	end
 end
 
-local function isPlayerCharacterModel(model)
-	if not model then return false end
-	for _, plr in ipairs(Players:GetPlayers()) do
-		if plr.Character and (model == plr.Character or model:IsDescendantOf(plr.Character)) then
-			return true
-		end
+local function pickNextTarget(prevModel)
+	local list = getTargets()
+	if #list == 0 then
+		nextNpcIndex = 1
+		return nil
 	end
-	return false
+	if nextNpcIndex > #list then
+		nextNpcIndex = 1
+	end
+	local chosen = list[nextNpcIndex]
+	nextNpcIndex = (nextNpcIndex % #list) + 1
+	if prevModel and chosen and chosen.model == prevModel and #list > 1 then
+		chosen = list[nextNpcIndex]
+		nextNpcIndex = (nextNpcIndex % #list) + 1
+	end
+	return chosen
 end
 
-local function isValidTarget(entry)
-	return entry
-		and entry.model
-		and entry.model.Parent
-		and not isPlayerCharacterModel(entry.model)
-		and entry.humanoid
-		and entry.humanoid.Parent
-		and entry.humanoid.Health > 0
-		and entry.root
-		and entry.root.Parent
+local function isValid(t)
+	return t and t.model and t.model.Parent and t.hum and t.hum.Parent and t.hum.Health > 0 and t.root and t.root.Parent
 end
 
-local function getAliveNonPlayerHumanoids()
-	local myChar = LocalPlayer.Character
-	local list = {}
+initPromptWatcher()
+updateLevelStats()
 
-	for _, desc in ipairs(Workspace:GetDescendants()) do
-		if desc:IsA("Humanoid") and desc.Health > 0 then
-			local model = desc.Parent
-			if model and model:IsA("Model") and model ~= myChar and not isPlayerCharacterModel(model) then
-				local root = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
-				if root and root:IsA("BasePart") then
-					table.insert(list, { model = model, humanoid = desc, root = root })
-				end
+table.insert(connections, UserInputService.InputChanged:Connect(function(input)
+	if not isCurrentSession() or not isSpectating then return end
+	if input.UserInputType == Enum.UserInputType.MouseMovement and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+		specYaw = specYaw - input.Delta.X * SPEC_SENSITIVITY
+		specPitch = math.clamp(specPitch - input.Delta.Y * SPEC_SENSITIVITY, math.rad(-85), math.rad(85))
+	end
+end))
+
+table.insert(connections, LocalPlayer.CharacterAdded:Connect(function()
+	if not isCurrentSession() then return end
+	if isSpectating then
+		task.defer(function()
+			if isSpectating and Workspace.CurrentCamera then
+				Workspace.CurrentCamera.CameraType = Enum.CameraType.Scriptable
+			end
+		end)
+	end
+end))
+
+table.insert(connections, afkBtn.Activated:Connect(function()
+	isAntiAfkEnabled = not isAntiAfkEnabled
+	afkBtn.Text = isAntiAfkEnabled and "AFK: ON" or "AFK: OFF"
+	afkBtn.BackgroundColor3 = isAntiAfkEnabled and Color3.fromRGB(60, 145, 175) or Color3.fromRGB(70, 75, 85)
+	if isAntiAfkEnabled then
+		triggerAntiAfkNudge()
+	end
+end))
+
+table.insert(connections, specBtn.Activated:Connect(function()
+	setSpectateState(not isSpectating)
+end))
+
+table.insert(connections, closeBtn.Activated:Connect(function()
+	cleanupSession(true)
+end))
+
+table.insert(connections, toggleBtn.Activated:Connect(function()
+	isActive = not isActive
+	toggleBtn.Text = isActive and "BOT: ON" or "BOT: OFF"
+	toggleBtn.BackgroundColor3 = isActive and Color3.fromRGB(50, 180, 90) or Color3.fromRGB(60, 60, 70)
+	if not isActive then
+		isLowHpRetreating = false
+		currentTarget = nil
+		activePointCFrame = nil
+	end
+end))
+
+table.insert(connections, auraBtn.Activated:Connect(function()
+	isKillAuraEnabled = not isKillAuraEnabled
+	auraBtn.Text = isKillAuraEnabled and "킬아우라: ON" or "킬아우라: OFF"
+	auraBtn.BackgroundColor3 = isKillAuraEnabled and Color3.fromRGB(190, 65, 65) or Color3.fromRGB(70, 55, 55)
+end))
+
+table.insert(connections, toolBtn.Activated:Connect(function()
+	isToolActiveEnabled = not isToolActiveEnabled
+	toolBtn.Text = isToolActiveEnabled and "툴 액티브: ON" or "툴 액티브: OFF"
+	toolBtn.BackgroundColor3 = isToolActiveEnabled and Color3.fromRGB(45, 135, 95) or Color3.fromRGB(85, 55, 55)
+end))
+
+table.insert(connections, rejoinBtn.Activated:Connect(function()
+	triggerRejoin()
+end))
+
+table.insert(connections, RunService.RenderStepped:Connect(function(dt)
+	if not isCurrentSession() or not isSpectating then return end
+	local cam = Workspace.CurrentCamera
+	if not cam then return end
+
+	cam.CameraType = Enum.CameraType.Scriptable
+	local baseCf = specCamCFrame or cam.CFrame
+	local rotCf = CFrame.fromEulerAnglesYXZ(specPitch, specYaw, 0)
+	local moveVec = Vector3.zero
+	if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveVec += rotCf.LookVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveVec -= rotCf.LookVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveVec += rotCf.RightVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveVec -= rotCf.RightVector end
+	if UserInputService:IsKeyDown(Enum.KeyCode.E) or UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveVec += Vector3.new(0, 1, 0) end
+	if UserInputService:IsKeyDown(Enum.KeyCode.Q) or UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then moveVec -= Vector3.new(0, 1, 0) end
+
+	local speed = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and (SPEC_SPEED * 2) or SPEC_SPEED
+	local pos = baseCf.Position + (moveVec.Magnitude > 0 and moveVec.Unit * speed * dt or Vector3.zero)
+	specCamCFrame = CFrame.new(pos) * rotCf
+	cam.CFrame = specCamCFrame
+end))
+
+table.insert(connections, RunService.Heartbeat:Connect(function()
+	if not isCurrentSession() then return end
+	local char = LocalPlayer.Character
+	local hum = char and char:FindFirstChildOfClass("Humanoid")
+	local root = char and char:FindFirstChild("HumanoidRootPart")
+	if not root then return end
+
+	updateLowHpState(hum)
+
+	if isActive then
+		root.AssemblyLinearVelocity = Vector3.zero
+		root.AssemblyAngularVelocity = Vector3.zero
+
+		if isLowHpRetreating then
+			root.CFrame = CFrame.new(SAFE_RETURN_POS.X, TARGET_Y, SAFE_RETURN_POS.Z)
+		elseif activePointCFrame then
+			root.CFrame = forceY(activePointCFrame)
+		else
+			local now = os.clock()
+			if (not currentTarget) or (not isValid(currentTarget)) or (targetHoldStart > 0 and (now - targetHoldStart) >= TARGET_HOLD_TIME) then
+				local prev = currentTarget and currentTarget.model or nil
+				currentTarget = pickNextTarget(prev)
+				targetHoldStart = currentTarget and now or 0
+			end
+
+			if currentTarget and isValid(currentTarget) then
+				local tp = currentTarget.root.Position
+				root.CFrame = CFrame.new(tp.X, TARGET_Y, tp.Z)
+			else
+				local p = root.Position
+				root.CFrame = CFrame.new(p.X, TARGET_Y, p.Z)
 			end
 		end
 	end
 
-	return list
-end
+	posLbl.Text = string.format("좌표: %.1f, %.1f, %.1f", root.Position.X, root.Position.Y, root.Position.Z)
+end))
 
-local function getNextRoundRobinHumanoid()
-	local candidates = getAliveNonPlayerHumanoids()
-	if #candidates == 0 then
-		targetRoundRobinIndex = 1
-		return nil
-	end
-
-	if targetRoundRobinIndex > #candidates then
-		targetRoundRobinIndex = 1
-	end
-
-	local selected = candidates[targetRoundRobinIndex]
-	targetRoundRobinIndex = (targetRoundRobinIndex % #candidates) + 1
-	return selected
-end
-
-local function moveToTargetImmediate(entry, rootPart)
-	if not isValidTarget(entry) or not rootPart then return end
-	local standPos = (entry.root.CFrame * STAND_OFFSET).Position
-	rootPart.CFrame = CFrame.lookAt(standPos, entry.root.Position)
-end
-
-local function ensureFollowLoop()
-	if followConn then return end
-	followConn = RunService.Heartbeat:Connect(function()
-		if not isAlive() then
-			cleanupThisInstance()
-			return
+task.spawn(function()
+	while isCurrentSession() do
+		pcall(updateLevelStats)
+		if isAntiAfkEnabled and (os.clock() - lastAfkNudgeTime) >= AFK_NUDGE_INTERVAL then
+			triggerAntiAfkNudge()
 		end
-		if not isActive then return end
+		task.wait(0.5)
+	end
+end)
+
+task.spawn(function()
+	local seq = 0
+	while isCurrentSession() do
 		local char = LocalPlayer.Character
 		local hum = char and char:FindFirstChildOfClass("Humanoid")
 		local root = char and char:FindFirstChild("HumanoidRootPart")
-		if not hum or hum.Health <= 0 or not root then return end
+		local targets = (char and hum and hum.Health > 0 and root) and getTargets() or {}
+		local nearTarget = hasNearbyTarget(root, targets)
 
-		root.Anchored = false
-		root.AssemblyLinearVelocity = Vector3.zero
-
-		if isRecoveringLowHp then
-			root.CFrame = LOW_HP_SAFE_CFRAM
-		elseif activePointCFrame then
-			root.CFrame = activePointCFrame
-		elseif isValidTarget(currentTarget) then
-			local standPos = (currentTarget.root.CFrame * STAND_OFFSET).Position
-			root.CFrame = CFrame.lookAt(standPos, currentTarget.root.Position)
-		end
-	end)
-end
-
-local function syncToolActiveButton()
-	if isToolActiveEnabled then
-		activeToggleBtn.Text = "툴 액티브: ON"
-		activeToggleBtn.BackgroundColor3 = Color3.fromRGB(45, 135, 95)
-	else
-		activeToggleBtn.Text = "툴 액티브: OFF"
-		activeToggleBtn.BackgroundColor3 = Color3.fromRGB(85, 55, 55)
-	end
-end
-
-local function setFarmingActive(nextState)
-	if not isAlive() then return end
-	isActive = nextState and true or false
-	if isActive then
-		toggleBtn.Text = "ON"
-		toggleBtn.BackgroundColor3 = Color3.fromRGB(50, 180, 90)
-		sessionStartClock = os.clock()
-		local measuredLv = readCurrentPlayerLevel()
-		if measuredLv ~= nil then
-			startLevel = measuredLv
-			latestLevel = measuredLv
-		end
-		refreshWorldCaches(true)
-		updateStatsDisplay()
-		enableAntiAfk()
-		ensureFollowLoop()
-	else
-		if sessionStartClock then
-			accumulatedActiveSeconds += math.max(0, os.clock() - sessionStartClock)
-			sessionStartClock = nil
-		end
-		toggleBtn.Text = "OFF"
-		toggleBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
-		updateStatsDisplay()
-		disableAntiAfk()
-		stopFollow()
-	end
-end
-
-syncToolActiveButton()
-
-activeToggleBtn.Activated:Connect(function()
-	if not isAlive() then return end
-	isToolActiveEnabled = not isToolActiveEnabled
-	syncToolActiveButton()
-end)
-
-rejoinBtn.Activated:Connect(function()
-	triggerRejoin()
-end)
-
-toggleBtn.Activated:Connect(function()
-	if not isAlive() then return end
-	setFarmingActive(not isActive)
-end)
-
-closeBtn.Activated:Connect(function()
-	cleanupThisInstance()
-end)
-
--- ==================== 메인 루프 ====================
-task.spawn(function()
-	local v4 = 0
-	while isAlive() do
-		if isActive then
-			ensureFollowLoop()
-
-			local hpRatio = getMyHpRatio()
-			local char = LocalPlayer.Character
-			local hum = char and char:FindFirstChildOfClass("Humanoid")
-			local rootPart = char and char:FindFirstChild("HumanoidRootPart")
-
-			if hpRatio <= SAFE_LOW_HP_THRESHOLD then
-				if not isRecoveringLowHp then
-					isRecoveringLowHp = true
-					activePointCFrame = LOW_HP_SAFE_CFRAM
-					if rootPart then
-						rootPart.CFrame = LOW_HP_SAFE_CFRAM
-					end
-				end
-			elseif isRecoveringLowHp and hpRatio > RECOVER_TARGET_HP then
-				isRecoveringLowHp = false
+		if isActive and (not isRejoining) and (not isLowHpRetreating) then
+			local pickupObj, pickupCf = getNextPickup()
+			if pickupObj and pickupCf then
+				currentTarget = nil
+				targetHoldStart = 0
+				collectPickup(pickupObj, pickupCf)
+			elseif not nearTarget then
+				visitAndPressNextPrompt()
+			else
 				activePointCFrame = nil
 			end
+		end
 
-			if isRecoveringLowHp then
-				activePointCFrame = LOW_HP_SAFE_CFRAM
-				if rootPart then
-					rootPart.CFrame = LOW_HP_SAFE_CFRAM
-				end
-			else
-				local pickupModel, pickupCf = getAnyDungeonPickup()
-				if pickupModel and pickupCf then
-					collectPickupUntilGone(pickupModel, pickupCf)
-				else
-					visitAndTriggerAllPromptsRoundRobin()
+		if isKillAuraEnabled and (not isRejoining) and char and hum and hum.Health > 0 and root and nearTarget then
+			runToolActive(char, hum)
 
-					if getAnyDungeonPickup() == nil then
-						char = LocalPlayer.Character
-						hum = char and char:FindFirstChildOfClass("Humanoid")
-						rootPart = char and char:FindFirstChild("HumanoidRootPart")
-
-						currentTarget = getNextRoundRobinHumanoid()
-
-						if char and hum and hum.Health > 0 and rootPart then
-							if isValidTarget(currentTarget) then
-								moveToTargetImmediate(currentTarget, rootPart)
-							end
-
-							ensureSlotOneAndCenterActivate(char, hum)
-
-							if LocalAttackHandler then
-								local seatPart = hum.SeatPart
-								v4 = v4 + 1
-								pcall(function()
-									LocalAttackHandler.FireAttack(
-										Vector3.new(5, 5, 5),
-										char,
-										v4,
-										if seatPart == nil then nil else seatPart.Parent,
-										rootPart.CFrame + Vector3.new(0, 0, -5),
-										true
-									)
-								end)
-								if v4 >= 60 then v4 = 0 end
-							end
+			if fireAttackFn then
+				for _, t in ipairs(targets) do
+					if (t.root.Position - root.Position).Magnitude <= KILL_AURA_RANGE then
+						seq = (seq % 60) + 1
+						local hitCf = CFrame.new(t.root.Position.X, TARGET_Y, t.root.Position.Z)
+						local ok, err = pcall(function()
+							fireAttackFn(
+								Vector3.new(KILL_AURA_RANGE, KILL_AURA_RANGE, KILL_AURA_RANGE),
+								char,
+								seq,
+								nil,
+								hitCf,
+								true
+							)
+						end)
+						if (not ok) and (os.clock() - lastAttackLogTime) > 3 then
+							lastAttackLogTime = os.clock()
+							warn("[DungeonBot] FireAttack err:", err)
 						end
+						break
 					end
 				end
+			elseif (os.clock() - lastAttackLogTime) > 5 then
+				lastAttackLogTime = os.clock()
+				warn("[DungeonBot] LocalAttackHandler.FireAttack not found")
 			end
 		end
 		task.wait(ATTACK_DELAY)
 	end
-	cleanupThisInstance()
 end)
-
--- ==================== 로딩 즉시 자동 시작 ====================
-task.spawn(function()
-	local char = LocalPlayer.Character or LocalPlayer.CharacterAdded:Wait()
-	if char then
-		char:WaitForChild("HumanoidRootPart", 10)
-		char:WaitForChild("Humanoid", 10)
-	end
-	task.wait(0.4)
-	if not isAlive() then return end
-	isToolActiveEnabled = true
-	syncToolActiveButton()
-	setFarmingActive(true)
-end)
-]=]
-
--- ==================== 실행부 ====================
-local ENV = (typeof(getgenv) == "function" and getgenv()) or _G
-ENV["DekaTags_AttackBot_ScriptSource"] = SCRIPT_SOURCE
-ENV["DekaTags_AttackBot_Keep"] = true
-
-loadstring(SCRIPT_SOURCE)()
