@@ -25,9 +25,14 @@ local CENTER_CLICK_INTERVAL = 1.0
 local PROMPT_OFFSET = CFrame.new(0, 0, 2.2)
 local PROMPT_RETRY_COOLDOWN = 2.0
 local MAX_PROMPT_TRAVEL_TIME = 1.2
-local SPEC_SPEED = 65
-local SPEC_SENSITIVITY = 0.0035
 local AFK_NUDGE_INTERVAL = 300
+
+-- 자유 관전(Freecam) 설정 (BOSS FARM 버전)
+local SPEC_DEFAULT_SPEED = 40
+local SPEC_MIN_SPEED = 15
+local SPEC_MAX_SPEED = 300
+local SPEC_SENSITIVITY = 0.0032
+local SPEC_SMOOTHING = 14
 
 local LOW_HP_THRESHOLD = 0.30
 local RECOVER_HP_THRESHOLD = 0.50
@@ -42,12 +47,20 @@ local isActive = true
 local isKillAuraEnabled = true
 local isToolActiveEnabled = true
 local isAntiAfkEnabled = true
+
+-- 관전 상태 변수 (BOSS FARM 버전)
 local isSpectating = false
-local specCamCFrame = nil
+local specSpeed = SPEC_DEFAULT_SPEED
+local specPos = Vector3.zero
+local specVel = Vector3.zero
 local specYaw = 0
 local specPitch = 0
+local targetYaw = 0
+local targetPitch = 0
 local savedCameraType = nil
 local savedCameraSubject = nil
+local savedMouseBehavior = nil
+local isRightDragging = false
 
 local isRejoining = false
 local isLowHpRetreating = false
@@ -237,7 +250,18 @@ pcall(function()
 end)
 
 local function restoreCamera()
+	isRightDragging = false
 	local cam = Workspace.CurrentCamera
+	if savedMouseBehavior then
+		pcall(function()
+			UserInputService.MouseBehavior = savedMouseBehavior
+		end)
+		savedMouseBehavior = nil
+	else
+		pcall(function()
+			UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+		end)
+	end
 	if not cam then return end
 	pcall(function()
 		cam.CameraType = savedCameraType or Enum.CameraType.Custom
@@ -247,7 +271,7 @@ local function restoreCamera()
 	end)
 	savedCameraType = nil
 	savedCameraSubject = nil
-	specCamCFrame = nil
+	specVel = Vector3.zero
 end
 
 local function setSpectateState(enabled)
@@ -256,13 +280,18 @@ local function setSpectateState(enabled)
 		if not isSpectating and cam then
 			savedCameraType = cam.CameraType
 			savedCameraSubject = cam.CameraSubject
-			specCamCFrame = cam.CFrame
-			local _, y, x = specCamCFrame:ToEulerAnglesYXZ()
-			specYaw = y
-			specPitch = x
+			savedMouseBehavior = UserInputService.MouseBehavior
+			local cf = cam.CFrame
+			specPos = cf.Position
+			local rx, ry = cf:ToEulerAnglesYXZ()
+			specPitch = rx
+			specYaw = ry
+			targetPitch = rx
+			targetYaw = ry
+			specVel = Vector3.zero
 		end
 		isSpectating = true
-		specBtn.Text = "관전 FREE: ON"
+		specBtn.Text = string.format("관전 FREE: ON (%d)", math.floor(specSpeed))
 		specBtn.BackgroundColor3 = Color3.fromRGB(145, 95, 215)
 	else
 		isSpectating = false
@@ -858,11 +887,58 @@ end
 initPromptWatcher()
 updateLevelStats()
 
+-- ==========================================
+-- 자유 관전(Freecam) 입력 처리 (BOSS FARM 버전)
+-- ==========================================
+table.insert(connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
+	if not isCurrentSession() or not isSpectating then return end
+
+	if input.UserInputType == Enum.UserInputType.MouseButton2 then
+		isRightDragging = true
+		pcall(function()
+			UserInputService.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+		end)
+	elseif not gameProcessed then
+		-- F: 현재 봇 타겟 위치로 카메라 포커스 이동
+		if input.KeyCode == Enum.KeyCode.F and currentTarget and currentTarget.root and currentTarget.root.Parent then
+			local focusPos = currentTarget.root.Position
+			local rotCf = CFrame.fromEulerAnglesYXZ(targetPitch, targetYaw, 0)
+			specPos = focusPos - rotCf.LookVector * 25 + Vector3.new(0, 6, 0)
+			specVel = Vector3.zero
+		-- R: 내 캐릭터 위치로 카메라 복귀
+		elseif input.KeyCode == Enum.KeyCode.R then
+			local char = LocalPlayer.Character
+			local root = char and char:FindFirstChild("HumanoidRootPart")
+			if root then
+				local rotCf = CFrame.fromEulerAnglesYXZ(targetPitch, targetYaw, 0)
+				specPos = root.Position - rotCf.LookVector * 20 + Vector3.new(0, 8, 0)
+				specVel = Vector3.zero
+			end
+		end
+	end
+end))
+
+table.insert(connections, UserInputService.InputEnded:Connect(function(input)
+	if not isCurrentSession() then return end
+	if input.UserInputType == Enum.UserInputType.MouseButton2 and isRightDragging then
+		isRightDragging = false
+		if isSpectating then
+			pcall(function()
+				UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+			end)
+		end
+	end
+end))
+
 table.insert(connections, UserInputService.InputChanged:Connect(function(input)
 	if not isCurrentSession() or not isSpectating then return end
-	if input.UserInputType == Enum.UserInputType.MouseMovement and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
-		specYaw = specYaw - input.Delta.X * SPEC_SENSITIVITY
-		specPitch = math.clamp(specPitch - input.Delta.Y * SPEC_SENSITIVITY, math.rad(-85), math.rad(85))
+
+	if input.UserInputType == Enum.UserInputType.MouseMovement and isRightDragging then
+		targetYaw = targetYaw - input.Delta.X * SPEC_SENSITIVITY
+		targetPitch = math.clamp(targetPitch - input.Delta.Y * SPEC_SENSITIVITY, math.rad(-89), math.rad(89))
+	elseif input.UserInputType == Enum.UserInputType.MouseWheel then
+		specSpeed = math.clamp(specSpeed + input.Position.Z * 15, SPEC_MIN_SPEED, SPEC_MAX_SPEED)
+		specBtn.Text = string.format("관전 FREE: ON (%d)", math.floor(specSpeed))
 	end
 end))
 
@@ -927,20 +1003,33 @@ table.insert(connections, RunService.RenderStepped:Connect(function(dt)
 	if not cam then return end
 
 	cam.CameraType = Enum.CameraType.Scriptable
-	local baseCf = specCamCFrame or cam.CFrame
-	local rotCf = CFrame.fromEulerAnglesYXZ(specPitch, specYaw, 0)
-	local moveVec = Vector3.zero
-	if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveVec += rotCf.LookVector end
-	if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveVec -= rotCf.LookVector end
-	if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveVec += rotCf.RightVector end
-	if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveVec -= rotCf.RightVector end
-	if UserInputService:IsKeyDown(Enum.KeyCode.E) or UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveVec += Vector3.new(0, 1, 0) end
-	if UserInputService:IsKeyDown(Enum.KeyCode.Q) or UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then moveVec -= Vector3.new(0, 1, 0) end
 
-	local speed = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and (SPEC_SPEED * 2) or SPEC_SPEED
-	local pos = baseCf.Position + (moveVec.Magnitude > 0 and moveVec.Unit * speed * dt or Vector3.zero)
-	specCamCFrame = CFrame.new(pos) * rotCf
-	cam.CFrame = specCamCFrame
+	-- 부드러운 시점 회전 보간
+	local rotAlpha = math.clamp(dt * SPEC_SMOOTHING * 1.4, 0, 1)
+	specPitch = specPitch + (targetPitch - specPitch) * rotAlpha
+	specYaw = specYaw + (targetYaw - specYaw) * rotAlpha
+	local rotCf = CFrame.fromEulerAnglesYXZ(specPitch, specYaw, 0)
+
+	-- 입력 방향 계산 (채팅 입력 중에는 이동 무시)
+	local moveVec = Vector3.zero
+	if not UserInputService:GetFocusedTextBox() then
+		if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveVec += rotCf.LookVector end
+		if UserInputService:IsKeyDown(Enum.KeyCode.S) then moveVec -= rotCf.LookVector end
+		if UserInputService:IsKeyDown(Enum.KeyCode.D) then moveVec += rotCf.RightVector end
+		if UserInputService:IsKeyDown(Enum.KeyCode.A) then moveVec -= rotCf.RightVector end
+		if UserInputService:IsKeyDown(Enum.KeyCode.E) or UserInputService:IsKeyDown(Enum.KeyCode.Space) then moveVec += Vector3.new(0, 1, 0) end
+		if UserInputService:IsKeyDown(Enum.KeyCode.Q) or UserInputService:IsKeyDown(Enum.KeyCode.LeftShift) then moveVec -= Vector3.new(0, 1, 0) end
+	end
+
+	local speedMult = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 2.5 or 1.0
+	local targetVel = (moveVec.Magnitude > 0) and (moveVec.Unit * specSpeed * speedMult) or Vector3.zero
+
+	-- 부드러운 관성 이동 보간
+	local moveAlpha = math.clamp(dt * SPEC_SMOOTHING, 0, 1)
+	specVel = specVel:Lerp(targetVel, moveAlpha)
+	specPos = specPos + specVel * dt
+
+	cam.CFrame = CFrame.new(specPos) * rotCf
 end))
 
 table.insert(connections, RunService.Heartbeat:Connect(function()
