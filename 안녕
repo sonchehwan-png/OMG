@@ -15,7 +15,7 @@ end
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local TARGET_Y = -5
+local TARGET_Y = -15
 local KILL_AURA_RANGE = 30.0
 local TARGET_HOLD_TIME = 3
 local ATTACK_DELAY = 0.31
