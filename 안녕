@@ -27,6 +27,11 @@ local PROMPT_RETRY_COOLDOWN = 2.0
 local MAX_PROMPT_TRAVEL_TIME = 1.2
 local AFK_NUDGE_INTERVAL = 300
 
+-- ClientSkillVFX 회피 설정
+local VFX_AVOID_ENABLED = true
+local VFX_SAFE_MARGIN = 18.0 -- 모델 반지름 외 추가 안전 거리 (스터드)
+local VFX_DODGE_EXTRA = 12.0 -- 회피 시 추가로 밀어내는 거리
+
 -- 자유 관전(Freecam) 설정 (BOSS FARM 버전)
 local SPEC_DEFAULT_SPEED = 40
 local SPEC_MIN_SPEED = 15
@@ -46,7 +51,6 @@ _G.__DungeonBotSessionId = sessionId
 local isActive = true
 local isKillAuraEnabled = true
 local isToolActiveEnabled = true
-local isAntiAfkEnabled = true
 
 -- 관전 상태 변수 (BOSS FARM 버전)
 local isSpectating = false
@@ -104,8 +108,8 @@ gui.ResetOnSpawn = false
 gui.Parent = PlayerGui
 
 local frame = Instance.new("Frame")
-frame.Size = UDim2.new(0, 196, 0, 357)
-frame.Position = UDim2.new(1, -216, 0.5, -178)
+frame.Size = UDim2.new(0, 196, 0, 326)
+frame.Position = UDim2.new(1, -216, 0.5, -163)
 frame.BackgroundColor3 = Color3.fromRGB(20, 22, 28)
 frame.Active = true
 frame.Draggable = true
@@ -162,19 +166,9 @@ toolBtn.TextSize = 14
 toolBtn.Text = "툴 액티브: ON"
 toolBtn.Parent = frame
 
-local afkBtn = Instance.new("TextButton")
-afkBtn.Size = UDim2.new(0, 186, 0, 28)
-afkBtn.Position = UDim2.new(0, 5, 0, 123)
-afkBtn.BackgroundColor3 = Color3.fromRGB(60, 145, 175)
-afkBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-afkBtn.Font = Enum.Font.SourceSansBold
-afkBtn.TextSize = 14
-afkBtn.Text = "AFK: ON"
-afkBtn.Parent = frame
-
 local specBtn = Instance.new("TextButton")
 specBtn.Size = UDim2.new(0, 186, 0, 28)
-specBtn.Position = UDim2.new(0, 5, 0, 154)
+specBtn.Position = UDim2.new(0, 5, 0, 123)
 specBtn.BackgroundColor3 = Color3.fromRGB(75, 85, 110)
 specBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 specBtn.Font = Enum.Font.SourceSansBold
@@ -184,7 +178,7 @@ specBtn.Parent = frame
 
 local rejoinBtn = Instance.new("TextButton")
 rejoinBtn.Size = UDim2.new(0, 186, 0, 28)
-rejoinBtn.Position = UDim2.new(0, 5, 0, 185)
+rejoinBtn.Position = UDim2.new(0, 5, 0, 154)
 rejoinBtn.BackgroundColor3 = Color3.fromRGB(55, 80, 130)
 rejoinBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
 rejoinBtn.Font = Enum.Font.SourceSansBold
@@ -194,7 +188,7 @@ rejoinBtn.Parent = frame
 
 local posLbl = Instance.new("TextLabel")
 posLbl.Size = UDim2.new(0, 186, 0, 20)
-posLbl.Position = UDim2.new(0, 5, 0, 216)
+posLbl.Position = UDim2.new(0, 5, 0, 185)
 posLbl.BackgroundTransparency = 1
 posLbl.TextXAlignment = Enum.TextXAlignment.Left
 posLbl.TextColor3 = Color3.fromRGB(220, 245, 255)
@@ -205,7 +199,7 @@ posLbl.Parent = frame
 
 local statsLbl = Instance.new("TextLabel")
 statsLbl.Size = UDim2.new(0, 186, 0, 114)
-statsLbl.Position = UDim2.new(0, 5, 0, 238)
+statsLbl.Position = UDim2.new(0, 5, 0, 207)
 statsLbl.BackgroundColor3 = Color3.fromRGB(14, 16, 21)
 statsLbl.BorderSizePixel = 0
 statsLbl.TextXAlignment = Enum.TextXAlignment.Left
@@ -216,8 +210,9 @@ statsLbl.TextSize = 11
 statsLbl.Text = "경과: 0일0시간0분0초\n레벨: 대기중\n획득: 0\n분당: 0.00\n일당: 0.00"
 statsLbl.Parent = frame
 
+-- 패시브 Anti-AFK (항상 활성화)
 local function triggerAntiAfkNudge()
-	if not isAntiAfkEnabled or not isCurrentSession() then return end
+	if not isCurrentSession() then return end
 	local cam = Workspace.CurrentCamera
 	local cf = cam and cam.CFrame or CFrame.new()
 	if VirtualUser then
@@ -442,13 +437,72 @@ local function forceY(cf)
 	return CFrame.new(p.X, TARGET_Y, p.Z)
 end
 
+-- ==========================================
+-- ClientSkillVFX 모델/파트 감지 및 회피 함수
+-- ==========================================
+local function getVfxPositionAndRadius(obj)
+	if not obj or not obj.Parent then return nil, 0 end
+	if obj:IsA("Model") then
+		local ok, cf, size = pcall(function()
+			return obj:GetBoundingBox()
+		end)
+		if ok and cf and size then
+			local radius = math.max(size.X, size.Z) * 0.5
+			return cf.Position, radius
+		end
+		local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+		if part then
+			local radius = math.max(part.Size.X, part.Size.Z) * 0.5
+			return part.Position, radius
+		end
+	elseif obj:IsA("BasePart") then
+		local radius = math.max(obj.Size.X, obj.Size.Z) * 0.5
+		return obj.Position, radius
+	end
+	return nil, 0
+end
+
+local function getVfxEvadePosition(currentPos)
+	if not VFX_AVOID_ENABLED then return nil end
+	local vfxFolder = Workspace:FindFirstChild("ClientSkillVFX")
+	if not vfxFolder then return nil end
+
+	local pushVec = Vector3.zero
+	local dangerFound = false
+	local myXZ = Vector3.new(currentPos.X, 0, currentPos.Z)
+
+	for _, obj in ipairs(vfxFolder:GetChildren()) do
+		if obj:IsA("Model") or obj:IsA("BasePart") then
+			local vfxPos, radius = getVfxPositionAndRadius(obj)
+			if vfxPos then
+				local objXZ = Vector3.new(vfxPos.X, 0, vfxPos.Z)
+				local diff = myXZ - objXZ
+				local dist = diff.Magnitude
+				local safeDist = radius + VFX_SAFE_MARGIN
+
+				if dist < safeDist then
+					dangerFound = true
+					local dir = (dist > 0.01) and (diff / dist) or Vector3.new(1, 0, 0)
+					local needed = (safeDist - dist) + VFX_DODGE_EXTRA
+					pushVec = pushVec + (dir * needed)
+				end
+			end
+		end
+	end
+
+	if dangerFound and pushVec.Magnitude > 0.01 then
+		local evadePos = currentPos + Vector3.new(pushVec.X, 0, pushVec.Z)
+		return Vector3.new(evadePos.X, TARGET_Y, evadePos.Z)
+	end
+	return nil
+end
+
 local function cleanupSession(destroyGui)
 	if isSessionStopped then return end
 	isSessionStopped = true
 	isActive = false
 	isKillAuraEnabled = false
 	isToolActiveEnabled = false
-	isAntiAfkEnabled = false
 	isLowHpRetreating = false
 	currentTarget = nil
 	activePointCFrame = nil
@@ -953,15 +1007,6 @@ table.insert(connections, LocalPlayer.CharacterAdded:Connect(function()
 	end
 end))
 
-table.insert(connections, afkBtn.Activated:Connect(function()
-	isAntiAfkEnabled = not isAntiAfkEnabled
-	afkBtn.Text = isAntiAfkEnabled and "AFK: ON" or "AFK: OFF"
-	afkBtn.BackgroundColor3 = isAntiAfkEnabled and Color3.fromRGB(60, 145, 175) or Color3.fromRGB(70, 75, 85)
-	if isAntiAfkEnabled then
-		triggerAntiAfkNudge()
-	end
-end))
-
 table.insert(connections, specBtn.Activated:Connect(function()
 	setSpectateState(not isSpectating)
 end))
@@ -1004,13 +1049,11 @@ table.insert(connections, RunService.RenderStepped:Connect(function(dt)
 
 	cam.CameraType = Enum.CameraType.Scriptable
 
-	-- 부드러운 시점 회전 보간
 	local rotAlpha = math.clamp(dt * SPEC_SMOOTHING * 1.4, 0, 1)
 	specPitch = specPitch + (targetPitch - specPitch) * rotAlpha
 	specYaw = specYaw + (targetYaw - specYaw) * rotAlpha
 	local rotCf = CFrame.fromEulerAnglesYXZ(specPitch, specYaw, 0)
 
-	-- 입력 방향 계산 (채팅 입력 중에는 이동 무시)
 	local moveVec = Vector3.zero
 	if not UserInputService:GetFocusedTextBox() then
 		if UserInputService:IsKeyDown(Enum.KeyCode.W) then moveVec += rotCf.LookVector end
@@ -1024,7 +1067,6 @@ table.insert(connections, RunService.RenderStepped:Connect(function(dt)
 	local speedMult = UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) and 2.5 or 1.0
 	local targetVel = (moveVec.Magnitude > 0) and (moveVec.Unit * specSpeed * speedMult) or Vector3.zero
 
-	-- 부드러운 관성 이동 보간
 	local moveAlpha = math.clamp(dt * SPEC_SMOOTHING, 0, 1)
 	specVel = specVel:Lerp(targetVel, moveAlpha)
 	specPos = specPos + specVel * dt
@@ -1045,7 +1087,11 @@ table.insert(connections, RunService.Heartbeat:Connect(function()
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.AssemblyAngularVelocity = Vector3.zero
 
-		if isLowHpRetreating then
+		-- 1순위: ClientSkillVFX 모델/파트 접근 감지 시 즉시 반대 방향으로 회피
+		local evadePos = getVfxEvadePosition(root.Position)
+		if evadePos then
+			root.CFrame = CFrame.new(evadePos)
+		elseif isLowHpRetreating then
 			root.CFrame = CFrame.new(SAFE_RETURN_POS.X, TARGET_Y, SAFE_RETURN_POS.Z)
 		elseif activePointCFrame then
 			root.CFrame = forceY(activePointCFrame)
@@ -1073,7 +1119,7 @@ end))
 task.spawn(function()
 	while isCurrentSession() do
 		pcall(updateLevelStats)
-		if isAntiAfkEnabled and (os.clock() - lastAfkNudgeTime) >= AFK_NUDGE_INTERVAL then
+		if (os.clock() - lastAfkNudgeTime) >= AFK_NUDGE_INTERVAL then
 			triggerAntiAfkNudge()
 		end
 		task.wait(0.5)
